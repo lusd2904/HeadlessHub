@@ -41,6 +41,32 @@ final class EmbeddedBrowserTab: Identifiable {
     }
 }
 
+struct EmbeddedSessionCapture: Sendable {
+    var tabs: [SavedTabSnapshot]
+    var activeTabID: String?
+    var interactionStates: [String: Data]
+    var sessionCookies: [SavedCookieSnapshot]
+    var previewPNG: Data?
+}
+
+@MainActor
+private final class ActiveEmbeddedDownload {
+    let download: WKDownload
+    let profileID: UUID
+    var item: DownloadItem
+    var observations: [NSKeyValueObservation] = []
+
+    init(download: WKDownload, profileID: UUID, item: DownloadItem) {
+        self.download = download
+        self.profileID = profileID
+        self.item = item
+    }
+
+    deinit {
+        observations.removeAll()
+    }
+}
+
 @MainActor
 final class EmbeddedBrowserSession {
     let profileID: UUID
@@ -122,7 +148,6 @@ final class EmbeddedBrowserSession {
 final class EmbeddedWebDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private weak var manager: EmbeddedBrowserManager?
     private let profileID: UUID
-    private var downloadNames: [ObjectIdentifier: String] = [:]
 
     init(manager: EmbeddedBrowserManager, profileID: UUID) {
         self.manager = manager
@@ -160,6 +185,18 @@ final class EmbeddedWebDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, W
         manager?.syncFromWebView(webView, profileID: profileID)
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        if navigationAction.shouldPerformDownload {
+            return (.download, preferences)
+        }
+        return (.allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+        manager?.registerDownload(download, for: profileID)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         if navigationResponse.canShowMIMEType { return .allow }
         return .download
@@ -167,6 +204,7 @@ final class EmbeddedWebDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, W
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
+        manager?.registerDownload(download, for: profileID)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -212,48 +250,38 @@ final class EmbeddedWebDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, W
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        guard let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        let safeName = suggestedFilename.isEmpty ? "download" : (suggestedFilename as NSString).lastPathComponent
-        let destination = uniqueFileURL(in: downloadsDir, filename: safeName)
-        downloadNames[ObjectIdentifier(download)] = destination.lastPathComponent
-        manager?.appendLog("开始下载：\(destination.lastPathComponent)", for: profileID)
+        guard let manager else { return nil }
+        let directory = manager.downloadDirectory(for: profileID)
+        let destination = DownloadPathHelper.uniqueDestinationURL(in: directory, suggestedFilename: suggestedFilename)
+        manager.beginDownload(download, destination: destination, response: response, for: profileID)
         return destination
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        let name = downloadNames.removeValue(forKey: ObjectIdentifier(download)) ?? "文件"
-        manager?.appendLog("下载完成：\(name)（已保存至「下载」文件夹）", for: profileID)
+        manager?.finishDownload(download)
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        let name = downloadNames.removeValue(forKey: ObjectIdentifier(download)) ?? "文件"
-        manager?.appendLog("下载失败（\(name)）：\(error.localizedDescription)", stream: .stderr, for: profileID)
-    }
-
-    private func uniqueFileURL(in directory: URL, filename: String) -> URL {
-        let fm = FileManager.default
-        let baseURL = directory.appendingPathComponent(filename)
-        if !fm.fileExists(atPath: baseURL.path) { return baseURL }
-        let stem = baseURL.deletingPathExtension().lastPathComponent
-        let ext = baseURL.pathExtension
-        for index in 1...999 {
-            let candidateName = ext.isEmpty ? "\(stem) (\(index))" : "\(stem) (\(index)).\(ext)"
-            let candidate = directory.appendingPathComponent(candidateName)
-            if !fm.fileExists(atPath: candidate.path) { return candidate }
-        }
-        return directory.appendingPathComponent("\(UUID().uuidString)-\(filename)")
+        manager?.failDownload(download, error: error)
     }
 }
 
 @MainActor
 final class EmbeddedBrowserManager {
     private var sessions: [UUID: EmbeddedBrowserSession] = [:]
+    private var activeDownloads: [ObjectIdentifier: ActiveEmbeddedDownload] = [:]
+    private var downloadIDMap: [String: ObjectIdentifier] = [:]
     var onSessionChange: ((UUID, BrowserInstanceRuntime) -> Void)?
+    var downloadDirectoryProvider: ((UUID) -> URL)?
+    var profileNameProvider: ((UUID) -> String)?
+    var onDownloadUpdate: ((DownloadItem) -> Void)?
 
     func hasSession(for profileID: UUID) -> Bool {
         sessions[profileID] != nil
+    }
+
+    func activeSessionProfileIDs() -> [UUID] {
+        Array(sessions.keys)
     }
 
     func runtime(for profileID: UUID) -> BrowserInstanceRuntime? {
@@ -276,6 +304,112 @@ final class EmbeddedBrowserManager {
         if let existing = sessions[profile.id] {
             return existing.toRuntime()
         }
+        let session = createSession(for: profile, logMessage: "已启动内置原生隔离浏览器（\(profile.dataDirMode == .persistent ? "持久化数据" : "临时会话")）")
+        sessions[profile.id] = session
+
+        let initialAddress = LaunchArgumentsBuilder.normalizedURLString(profile.initialURL) ?? "about:blank"
+        let config = makeWebViewConfiguration(dataStore: session.dataStore)
+        let initialFrame = NSRect(x: 0, y: 0, width: max(800, profile.viewport.width), height: max(600, profile.viewport.height))
+        let tab = createTabInstance(for: session, configuration: config, frame: initialFrame)
+        session.tabs.append(tab)
+        session.activeTabID = tab.id
+
+        if let url = URL(string: initialAddress) {
+            tab.url = url.absoluteString
+            tab.webView.load(URLRequest(url: url))
+        }
+
+        let runtime = session.toRuntime()
+        onSessionChange?(profile.id, runtime)
+        return runtime
+    }
+
+    @discardableResult
+    func startRestored(
+        profile: BrowserProfile,
+        snapshot: SuspendedInstanceSnapshot,
+        interactionStates: [String: Data],
+        sessionCookies: [SavedCookieSnapshot]
+    ) async -> BrowserInstanceRuntime {
+        if let existing = sessions[profile.id] {
+            return existing.toRuntime()
+        }
+        let session = createSession(for: profile, logMessage: "正在从挂起快照恢复内置浏览器…")
+        if profile.dataDirMode == .persistent && !sessionCookies.isEmpty {
+            let cookieStore = session.dataStore.httpCookieStore
+            for saved in sessionCookies {
+                if let cookie = saved.toHTTPCookie() {
+                    await cookieStore.setCookie(cookie)
+                }
+            }
+            session.appendLog("已还原 \(sessionCookies.count) 条会话 Cookie。")
+        }
+
+        sessions[profile.id] = session
+        let config = makeWebViewConfiguration(dataStore: session.dataStore)
+        let initialFrame = NSRect(x: 0, y: 0, width: max(800, profile.viewport.width), height: max(600, profile.viewport.height))
+
+        let savedTabs = snapshot.tabs.isEmpty
+            ? [SavedTabSnapshot(id: UUID().uuidString, title: "新标签页", url: LaunchArgumentsBuilder.normalizedURLString(profile.initialURL) ?? "about:blank")]
+            : snapshot.tabs
+
+        for savedTab in savedTabs {
+            let tab = createTabInstance(id: savedTab.id, for: session, configuration: config, frame: initialFrame)
+            tab.title = savedTab.title.isEmpty ? "新标签页" : savedTab.title
+            tab.url = savedTab.url
+            if let stateData = interactionStates[savedTab.id] {
+                tab.webView.interactionState = stateData
+            }
+            if tab.webView.url == nil,
+               let normalized = LaunchArgumentsBuilder.normalizedURLString(savedTab.url),
+               let url = URL(string: normalized) {
+                tab.webView.load(URLRequest(url: url))
+            }
+            session.tabs.append(tab)
+        }
+
+        if let activeID = snapshot.activeTabID, session.tabs.contains(where: { $0.id == activeID }) {
+            session.activeTabID = activeID
+        } else {
+            session.activeTabID = session.tabs.first?.id
+        }
+        session.appendLog("已从挂起快照恢复 \(session.tabs.count) 个标签页。")
+        let runtime = session.toRuntime()
+        onSessionChange?(profile.id, runtime)
+        return runtime
+    }
+
+    func captureState(for profileID: UUID, includePreview: Bool, includeCookies: Bool) async -> EmbeddedSessionCapture? {
+        guard let session = sessions[profileID] else { return nil }
+        var tabs: [SavedTabSnapshot] = []
+        var interactionStates: [String: Data] = [:]
+        for tab in session.tabs {
+            let currentURL = tab.webView.url?.absoluteString ?? tab.url
+            let currentTitle = tab.webView.title ?? tab.title
+            let stateFile = "tab-\(tab.id).state"
+            if let data = tab.webView.interactionState as? Data, !data.isEmpty {
+                interactionStates[tab.id] = data
+                tabs.append(SavedTabSnapshot(id: tab.id, title: currentTitle, url: currentURL, interactionStateFile: stateFile))
+            } else {
+                tabs.append(SavedTabSnapshot(id: tab.id, title: currentTitle, url: currentURL, interactionStateFile: nil))
+            }
+        }
+        var sessionCookies: [SavedCookieSnapshot] = []
+        if includeCookies && session.dataDirMode == .persistent {
+            let allCookies = await session.dataStore.httpCookieStore.allCookies()
+            sessionCookies = allCookies.filter(\.isSessionOnly).map(SavedCookieSnapshot.init(cookie:))
+        }
+        let previewPNG = includePreview ? await takeSnapshot(profileID)?.pngData : nil
+        return EmbeddedSessionCapture(
+            tabs: tabs,
+            activeTabID: session.activeTabID,
+            interactionStates: interactionStates,
+            sessionCookies: sessionCookies,
+            previewPNG: previewPNG
+        )
+    }
+
+    private func createSession(for profile: BrowserProfile, logMessage: String) -> EmbeddedBrowserSession {
         let dataStore: WKWebsiteDataStore = profile.dataDirMode == .persistent
             ? WKWebsiteDataStore(forIdentifier: profile.id)
             : .nonPersistent()
@@ -299,9 +433,8 @@ final class EmbeddedBrowserManager {
             customUserAgent: customUA,
             proxyDescription: trimmedProxy?.isEmpty == false ? trimmedProxy : nil
         )
-        let delegate = EmbeddedWebDelegate(manager: self, profileID: profile.id)
-        session.delegate = delegate
-        session.appendLog("已启动内置原生隔离浏览器（\(profile.dataDirMode == .persistent ? "持久化数据" : "临时会话")）")
+        session.delegate = EmbeddedWebDelegate(manager: self, profileID: profile.id)
+        session.appendLog(logMessage)
         if let proxyConfig {
             _ = proxyConfig
             session.appendLog("已启用独立代理：\(trimmedProxy ?? "")")
@@ -309,27 +442,134 @@ final class EmbeddedBrowserManager {
             session.appendLog("代理配置无效（已忽略）：\(proxyWarning)", stream: .stderr)
             session.lastError = "代理配置无效：\(proxyWarning)"
         }
-        sessions[profile.id] = session
+        return session
+    }
 
-        let initialAddress = LaunchArgumentsBuilder.normalizedURLString(profile.initialURL) ?? "about:blank"
-        let config = makeWebViewConfiguration(dataStore: dataStore)
-        let initialFrame = NSRect(x: 0, y: 0, width: max(800, profile.viewport.width), height: max(600, profile.viewport.height))
-        let tab = createTabInstance(for: session, configuration: config, frame: initialFrame)
-        session.tabs.append(tab)
-        session.activeTabID = tab.id
+    func cancelDownload(id: String) {
+        guard let key = downloadIDMap[id], let record = activeDownloads[key] else { return }
+        record.download.cancel { _ in }
+        record.observations.removeAll()
+        activeDownloads.removeValue(forKey: key)
+        downloadIDMap.removeValue(forKey: id)
+        var updated = record.item
+        updated.status = .canceled
+        updated.completedAt = Date()
+        onDownloadUpdate?(updated)
+    }
 
-        if let url = URL(string: initialAddress) {
-            tab.url = url.absoluteString
-            tab.webView.load(URLRequest(url: url))
+    fileprivate func downloadDirectory(for profileID: UUID) -> URL {
+        if let provided = downloadDirectoryProvider?(profileID) {
+            return provided
         }
+        return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+    }
 
-        let runtime = session.toRuntime()
-        onSessionChange?(profile.id, runtime)
-        return runtime
+    fileprivate func registerDownload(_ download: WKDownload, for profileID: UUID) {
+        let key = ObjectIdentifier(download)
+        guard activeDownloads[key] == nil else { return }
+        let downloadID = UUID().uuidString
+        let profileName = profileNameProvider?(profileID) ?? "内置浏览器"
+        let item = DownloadItem(
+            id: downloadID,
+            profileID: profileID,
+            profileName: profileName,
+            sourceKind: .embeddedWebKit,
+            filename: "准备下载…",
+            sourceURL: download.originalRequest?.url?.absoluteString,
+            status: .inProgress
+        )
+        let record = ActiveEmbeddedDownload(download: download, profileID: profileID, item: item)
+        let progress = download.progress
+        let completedObs = progress.observe(\.completedUnitCount, options: [.new]) { [weak self, weak download] _, _ in
+            Task { @MainActor [weak self, weak download] in
+                guard let self, let download else { return }
+                self.syncDownloadProgress(download)
+            }
+        }
+        let totalObs = progress.observe(\.totalUnitCount, options: [.new]) { [weak self, weak download] _, _ in
+            Task { @MainActor [weak self, weak download] in
+                guard let self, let download else { return }
+                self.syncDownloadProgress(download)
+            }
+        }
+        record.observations = [completedObs, totalObs]
+        activeDownloads[key] = record
+        downloadIDMap[downloadID] = key
+        onDownloadUpdate?(item)
+    }
+
+    fileprivate func beginDownload(_ download: WKDownload, destination: URL, response: URLResponse, for profileID: UUID) {
+        let key = ObjectIdentifier(download)
+        if activeDownloads[key] == nil {
+            registerDownload(download, for: profileID)
+        }
+        guard let record = activeDownloads[key] else { return }
+        record.item.filename = destination.lastPathComponent
+        record.item.destinationPath = destination.path
+        if record.item.sourceURL == nil {
+            record.item.sourceURL = response.url?.absoluteString
+        }
+        if response.expectedContentLength > 0 {
+            record.item.totalBytes = response.expectedContentLength
+        }
+        appendLog("开始下载：\(destination.lastPathComponent) -> \(destination.path)", for: profileID)
+        onDownloadUpdate?(record.item)
+    }
+
+    private func syncDownloadProgress(_ download: WKDownload) {
+        let key = ObjectIdentifier(download)
+        guard let record = activeDownloads[key] else { return }
+        let completed = download.progress.completedUnitCount
+        let total = download.progress.totalUnitCount
+        if completed >= 0 { record.item.receivedBytes = completed }
+        if total > 0 { record.item.totalBytes = total }
+        onDownloadUpdate?(record.item)
+    }
+
+    fileprivate func finishDownload(_ download: WKDownload) {
+        let key = ObjectIdentifier(download)
+        guard let record = activeDownloads.removeValue(forKey: key) else { return }
+        downloadIDMap.removeValue(forKey: record.item.id)
+        record.observations.removeAll()
+        var item = record.item
+        item.status = .completed
+        item.completedAt = Date()
+        if let path = item.destinationPath,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+           let size = attrs[.size] as? Int64 {
+            item.receivedBytes = size
+            if item.totalBytes <= 0 { item.totalBytes = size }
+        }
+        onDownloadUpdate?(item)
+        appendLog("下载完成：\(item.filename)（已保存至 \(item.destinationPath ?? "本地文件夹")）", for: record.profileID)
+    }
+
+    fileprivate func failDownload(_ download: WKDownload, error: Error) {
+        let key = ObjectIdentifier(download)
+        guard let record = activeDownloads.removeValue(forKey: key) else { return }
+        downloadIDMap.removeValue(forKey: record.item.id)
+        record.observations.removeAll()
+        let nsError = error as NSError
+        let isCanceled = nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
+        var item = record.item
+        item.status = isCanceled ? .canceled : .failed
+        item.errorMessage = isCanceled ? nil : error.localizedDescription
+        item.completedAt = Date()
+        onDownloadUpdate?(item)
+        if isCanceled {
+            appendLog("已取消下载：\(item.filename)", for: record.profileID)
+        } else {
+            appendLog("下载失败（\(item.filename)）：\(error.localizedDescription)", stream: .stderr, for: record.profileID)
+        }
     }
 
     @discardableResult
     func stop(profileID: UUID) -> BrowserInstanceRuntime {
+        let matchingDownloads = activeDownloads.values.filter { $0.profileID == profileID }.map(\.item.id)
+        for downloadID in matchingDownloads {
+            cancelDownload(id: downloadID)
+        }
         guard let session = sessions.removeValue(forKey: profileID) else {
             return BrowserInstanceRuntime(profileID: profileID, status: .stopped)
         }
@@ -536,7 +776,7 @@ final class EmbeddedBrowserManager {
         return config
     }
 
-    private func createTabInstance(for session: EmbeddedBrowserSession, configuration: WKWebViewConfiguration, frame: NSRect) -> EmbeddedBrowserTab {
+    private func createTabInstance(id: String = UUID().uuidString, for session: EmbeddedBrowserSession, configuration: WKWebViewConfiguration, frame: NSRect) -> EmbeddedBrowserTab {
         let safeFrame = NSRect(
             x: 0,
             y: 0,
@@ -553,7 +793,7 @@ final class EmbeddedBrowserManager {
         webView.navigationDelegate = session.delegate
         webView.uiDelegate = session.delegate
 
-        let tab = EmbeddedBrowserTab(webView: webView)
+        let tab = EmbeddedBrowserTab(id: id, webView: webView)
         let sessionID = session.profileID
         tab.observations = [
             webView.observe(\.title, options: [.initial, .new]) { [weak self, weak tab] _, _ in

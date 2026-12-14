@@ -11,6 +11,14 @@ public protocol ProfileStoring: Sendable {
     func saveProfiles(_ profiles: [BrowserProfile]) throws
     func loadSettings() throws -> AppSettings
     func saveSettings(_ settings: AppSettings) throws
+    func loadWorkspaceSession() throws -> WorkspaceSessionSnapshot?
+    func saveWorkspaceSession(_ snapshot: WorkspaceSessionSnapshot) throws
+    func saveSuspendedArtifact(_ data: Data, profileID: UUID, filename: String) throws
+    func loadSuspendedArtifact(profileID: UUID, filename: String) -> Data?
+    func saveSessionCookies(_ cookies: [SavedCookieSnapshot], for profileID: UUID) throws
+    func loadSessionCookies(for profileID: UUID) -> [SavedCookieSnapshot]
+    func removeSuspendedArtifacts(for profileID: UUID)
+    func pruneSuspendedArtifacts(keeping validProfileIDs: Set<UUID>)
     func persistentDataDirectory(for profileID: UUID, root: String) -> URL
     func ephemeralDataDirectory(for profileID: UUID) -> URL
     func removeDataDirectory(at url: URL) throws
@@ -40,6 +48,7 @@ public protocol CDPClientProtocol: Sendable {
     func dispatchWheel(wsURL: URL, x: Double, y: Double, deltaX: Double, deltaY: Double) async throws
     func insertText(wsURL: URL, text: String) async throws
     func dispatchKeyPress(wsURL: URL, key: String, code: String, windowsVirtualKeyCode: Int) async throws
+    func setDownloadBehavior(browserWSURL: URL, behavior: String, downloadPath: String, eventsEnabled: Bool) async throws
 }
 
 public protocol BrowserProcessManaging: Sendable {
@@ -47,10 +56,12 @@ public protocol BrowserProcessManaging: Sendable {
     func allRuntimes() async -> [UUID: BrowserInstanceRuntime]
     func runtimeUpdates() async -> AsyncStream<BrowserInstanceRuntime>
     func startInstance(profile: BrowserProfile, engine: BrowserEngine, settings: AppSettings) async throws -> BrowserInstanceRuntime
+    func reattachInstance(profile: BrowserProfile, pid: Int32, port: Int, enginePath: String, dataDir: String) async throws -> BrowserInstanceRuntime
     func stopInstance(profileID: UUID) async
     func restartInstance(profile: BrowserProfile, engine: BrowserEngine, settings: AppSettings) async throws -> BrowserInstanceRuntime
     func startAll(profiles: [BrowserProfile], engineResolver: @Sendable (BrowserProfile) -> BrowserEngine?, settings: AppSettings) async
     func stopAll() async
+    func detachAllWithoutTerminating() async
     func refreshTargets(for profileID: UUID) async throws -> [CDPTarget]
     func updateActiveTarget(profileID: UUID, targetID: String?) async
     func refreshAllMetrics() async

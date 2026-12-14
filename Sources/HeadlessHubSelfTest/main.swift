@@ -14,7 +14,9 @@ struct HeadlessHubSelfTest {
             ("端口分配与冲突规避", testPortAllocation),
             ("配置存储往返一致性", testProfileStoreRoundTrip),
             ("启动参数构造", testLaunchArgumentsBuilder),
-            ("真实多无头浏览器并发端到端", testMultiHeadlessE2E)
+            ("真实多无头浏览器并发端到端", testMultiHeadlessE2E),
+            ("会话挂起快照、Cookie 快照与新版设置向后兼容", testSessionSnapshotAndSettingsCompat),
+            ("无头 Chromium 本地下载直存与脱离重连验证", testChromiumDownloadAndDetachReattach)
         ]
         var passed = 0
         print("HeadlessHub 自测开始（共 \(tests.count) 组）")
@@ -267,6 +269,194 @@ struct HeadlessHubSelfTest {
             try await Task.sleep(for: .milliseconds(100))
         }
         throw TestFailure(message: "关闭的标签页仍然存在")
+    }
+
+    private static func testSessionSnapshotAndSettingsCompat() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("HeadlessHubSessionTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProfileStore(baseDirectoryURL: root)
+
+        let keepID = UUID()
+        let orphanID = UUID()
+        let tab1 = SavedTabSnapshot(id: "tab-1", title: "示例页面", url: "https://example.com", interactionStateFile: "tab-tab-1.state")
+        let inst = SuspendedInstanceSnapshot(
+            profileID: keepID,
+            wasRunning: true,
+            isEmbedded: true,
+            tabs: [tab1],
+            activeTabID: "tab-1",
+            previewImageFile: "preview.png",
+            suspendedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let workspace = WorkspaceSessionSnapshot(
+            selectedWorkspaceKind: "instance",
+            selectedProfileID: keepID,
+            overviewLiveGrid: true,
+            instances: [inst],
+            savedAt: Date(timeIntervalSince1970: 1_700_000_010)
+        )
+        try store.saveWorkspaceSession(workspace)
+        let loadedWorkspace = try store.loadWorkspaceSession()
+        try check(loadedWorkspace == workspace, "WorkspaceSessionSnapshot 往返后不一致")
+
+        let cookie = SavedCookieSnapshot(
+            name: "sid",
+            value: "abc123",
+            domain: ".example.com",
+            path: "/",
+            expiresDate: nil,
+            isSecure: true,
+            isHTTPOnly: true,
+            isSessionOnly: true,
+            sameSitePolicy: "Lax"
+        )
+        try store.saveSessionCookies([cookie], for: keepID)
+        let loadedCookies = store.loadSessionCookies(for: keepID)
+        try check(loadedCookies == [cookie], "SavedCookieSnapshot 往返后不一致")
+        let httpCookie = cookie.toHTTPCookie()
+        try check(httpCookie?.name == "sid" && httpCookie?.value == "abc123" && httpCookie?.isHTTPOnly == true && httpCookie?.isSecure == true && httpCookie?.isSessionOnly == true, "SavedCookieSnapshot 转 HTTPCookie 属性丢失")
+
+        let stateBytes = Data([0x01, 0x02, 0x03, 0x04])
+        try store.saveSuspendedArtifact(stateBytes, profileID: keepID, filename: "tab-tab-1.state")
+        try store.saveSuspendedArtifact(Data([0xFF]), profileID: orphanID, filename: "preview.png")
+        try check(store.loadSuspendedArtifact(profileID: keepID, filename: "tab-tab-1.state") == stateBytes, "挂起状态二进制读取不一致")
+        store.pruneSuspendedArtifacts(keeping: [keepID])
+        try check(store.loadSuspendedArtifact(profileID: keepID, filename: "tab-tab-1.state") == stateBytes, "保留实例的挂起文件不应被清理")
+        try check(store.loadSuspendedArtifact(profileID: orphanID, filename: "preview.png") == nil, "孤儿实例的挂起文件应被清理")
+
+        let downloadDir = root.appendingPathComponent("downloads", isDirectory: true)
+        let sanitized = DownloadPathHelper.uniqueDestinationURL(in: downloadDir, suggestedFilename: "../dir/hello:test.txt")
+        try check(sanitized.deletingLastPathComponent().standardizedFileURL == downloadDir.standardizedFileURL, "下载路径不可越出目标目录")
+        try check(sanitized.lastPathComponent == "hello_test.txt", "文件名清洗结果不符合预期：\(sanitized.lastPathComponent)")
+        try Data("first".utf8).write(to: sanitized)
+        let second = DownloadPathHelper.uniqueDestinationURL(in: downloadDir, suggestedFilename: "../dir/hello:test.txt")
+        try check(second.lastPathComponent == "hello_test (1).txt", "重名文件去重结果不符合预期：\(second.lastPathComponent)")
+
+        let legacyJSON = """
+        {
+          "autoRefreshIntervalSeconds": 3.0,
+          "confirmOnQuitWithRunningInstances": false,
+          "customEnginePaths": [],
+          "dataRootDirectory": "\(root.path)",
+          "portRangeEnd": 9399,
+          "portRangeStart": 9222
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: root.appendingPathComponent("settings.json"), options: .atomic)
+        let upgraded = try store.loadSettings()
+        try check(upgraded.restoreSessionOnLaunch == true, "旧版配置解码后 restoreSessionOnLaunch 应默认 true")
+        try check(upgraded.lazyWakeSuspendedOnLaunch == false, "旧版配置解码后 lazyWakeSuspendedOnLaunch 应默认 false")
+        try check(upgraded.keepChromiumRunningOnQuit == false, "旧版配置解码后 keepChromiumRunningOnQuit 应默认 false")
+        try check(upgraded.closeWindowHidesToMenuBar == true, "旧版配置解码后 closeWindowHidesToMenuBar 应默认 true")
+        try check(upgraded.organizeDownloadsByInstance == false, "旧版配置解码后 organizeDownloadsByInstance 应默认 false")
+        try check(upgraded.downloadDirectory == AppSettings.defaultDownloadDirectory(), "旧版配置解码后 downloadDirectory 应默认为系统下载目录")
+    }
+
+    private static func testChromiumDownloadAndDetachReattach() async throws {
+        let detector = EngineDetector()
+        let engines = await detector.detectEngines(customPaths: []).filter { $0.isAvailable && !$0.isEmbedded }
+        guard let engine = engines.first else {
+            throw TestFailure(message: "没有可用于下载与重连测试的 Chromium 引擎")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("HeadlessHubDLTest-\(UUID().uuidString)", isDirectory: true)
+        let downloadDir = root.appendingPathComponent("downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloadDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ProfileStore(baseDirectoryURL: root)
+        let html = "data:text/html,<head><title>DownloadAndDetach</title></head><body><a id='dl' download='hello.txt' href='data:text/plain;base64,SGVsbG8gSGVhZGxlc3NIdWI='>dl</a></body>"
+        let profile = BrowserProfile(name: "下载重连测试", initialURL: html, headless: true, dataDirMode: .ephemeral)
+        try store.saveProfiles([profile])
+        let settings = AppSettings(portRangeStart: 9660, portRangeEnd: 9750, dataRootDirectory: root.path)
+        let cdp = CDPClient()
+        let manager1 = BrowserProcessManager(cdpClient: cdp, portAllocator: PortAllocator(), profileStore: store)
+        var manager2: BrowserProcessManager?
+        defer {
+            manager1.terminateAllSynchronously()
+            manager2?.terminateAllSynchronously()
+        }
+
+        let runtime = try await manager1.startInstance(profile: profile, engine: engine, settings: settings)
+        guard let pid = runtime.pid,
+              let port = runtime.debugPort,
+              let dataDir = runtime.effectiveDataDir,
+              let browserWS = runtime.versionInfo?.webSocketDebuggerUrl.flatMap(URL.init(string:)) else {
+            throw TestFailure(message: "启动实例缺少 PID / 端口 / browserWS")
+        }
+
+        let captureBox = DownloadCaptureBox()
+        let monitor = CDPDownloadMonitor(
+            profileID: profile.id,
+            profileName: profile.name,
+            browserWSURL: browserWS,
+            downloadDirectory: downloadDir,
+            onUpdate: { item in captureBox.record(item) }
+        )
+        try await monitor.start()
+
+        let pageTarget = try await waitForPageTarget(client: cdp, port: port)
+        guard let pageWS = pageTarget.webSocketDebuggerUrl.flatMap(URL.init(string:)) else {
+            await monitor.close()
+            throw TestFailure(message: "页面缺少 WebSocket 地址")
+        }
+        try await waitUntilTitle(cdp: cdp, wsURL: pageWS, expected: "DownloadAndDetach")
+        _ = try await cdp.evaluateJS(wsURL: pageWS, expression: "document.getElementById('dl').click()")
+
+        var completedItem: DownloadItem?
+        for _ in 0..<80 {
+            if let item = captureBox.completedItem() {
+                completedItem = item
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        await monitor.close()
+
+        guard let completedItem, let destPath = completedItem.destinationPath else {
+            throw TestFailure(message: "无头 Chromium 下载超时或未收到 completed 事件")
+        }
+        try check(completedItem.filename == "hello.txt", "下载文件名不正确：\(completedItem.filename)")
+        let fileData = try Data(contentsOf: URL(fileURLWithPath: destPath))
+        let content = String(decoding: fileData, as: UTF8.self)
+        try check(content == "Hello HeadlessHub", "下载文件内容不匹配：\(content)")
+
+        // 测试脱离后由新的管理器无感重连
+        await manager1.detachAllWithoutTerminating()
+        try check(kill(pid, 0) == 0, "detachAllWithoutTerminating 不应杀死浏览器进程")
+
+        let reattachManager = BrowserProcessManager(cdpClient: cdp, portAllocator: PortAllocator(), profileStore: store)
+        manager2 = reattachManager
+        let reattached = try await reattachManager.reattachInstance(
+            profile: profile,
+            pid: pid,
+            port: port,
+            enginePath: engine.executablePath,
+            dataDir: dataDir
+        )
+        try check(reattached.status == .running && reattached.pid == pid, "重连后的实例状态或 PID 不一致")
+        let titleAfterReattach = try await cdp.evaluateJS(wsURL: pageWS, expression: "document.title").stringValue
+        try check(titleAfterReattach == "DownloadAndDetach", "重连后页面状态不一致：\(titleAfterReattach ?? "nil")")
+
+        await reattachManager.stopAll()
+        for _ in 0..<25 {
+            if kill(pid, 0) != 0 { break }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        try check(kill(pid, 0) != 0, "stopAll 后接管的浏览器进程仍未退出")
+    }
+}
+
+private final class DownloadCaptureBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [DownloadItem] = []
+
+    func record(_ item: DownloadItem) {
+        lock.withLock { items.append(item) }
+    }
+
+    func completedItem() -> DownloadItem? {
+        lock.withLock { items.last(where: { $0.status == .completed }) }
     }
 }
 

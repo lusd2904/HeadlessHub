@@ -177,6 +177,19 @@ public final class CDPClient: CDPClientProtocol, Sendable {
         }
     }
 
+    public func setDownloadBehavior(browserWSURL: URL, behavior: String, downloadPath: String, eventsEnabled: Bool) async throws {
+        try await withSession(browserWSURL) { cdp in
+            var params: [String: JSONValue] = [
+                "behavior": .string(behavior),
+                "eventsEnabled": .bool(eventsEnabled)
+            ]
+            if !downloadPath.isEmpty {
+                params["downloadPath"] = .string(downloadPath)
+            }
+            _ = try await cdp.send(method: "Browser.setDownloadBehavior", params: params, timeout: self.requestTimeout)
+        }
+    }
+
     private func navigateHistory(wsURL: URL, offset: Int) async throws {
         try await withSession(wsURL) { cdp in
             let data = try await cdp.send(method: "Page.getNavigationHistory", timeout: self.requestTimeout)

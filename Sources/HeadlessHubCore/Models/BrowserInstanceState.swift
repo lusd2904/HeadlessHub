@@ -2,6 +2,7 @@ import Foundation
 
 public enum InstanceStatus: String, Codable, Equatable, Hashable, Sendable {
     case stopped
+    case suspended
     case starting
     case running
     case stopping
@@ -10,6 +11,7 @@ public enum InstanceStatus: String, Codable, Equatable, Hashable, Sendable {
     public var displayName: String {
         switch self {
         case .stopped: "已停止"
+        case .suspended: "已挂起"
         case .starting: "启动中"
         case .running: "运行中"
         case .stopping: "停止中"
@@ -20,7 +22,7 @@ public enum InstanceStatus: String, Codable, Equatable, Hashable, Sendable {
     public var isActive: Bool {
         switch self {
         case .starting, .running, .stopping: true
-        case .stopped, .error: false
+        case .stopped, .suspended, .error: false
         }
     }
 

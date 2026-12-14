@@ -38,7 +38,9 @@ struct SidebarView: View {
             Divider()
             HStack {
                 Circle().fill(.green).frame(width: 6, height: 6)
-                Text("运行中 \(viewModel.runningCount) / 共 \(viewModel.profiles.count)")
+                Text(viewModel.suspendedCount > 0
+                    ? "运行 \(viewModel.runningCount) · 挂起 \(viewModel.suspendedCount) / 共 \(viewModel.profiles.count)"
+                    : "运行中 \(viewModel.runningCount) / 共 \(viewModel.profiles.count)")
                 Spacer()
                 if viewModel.isLoading { ProgressView().controlSize(.small) }
             }.font(.caption).foregroundStyle(.secondary).padding(12)

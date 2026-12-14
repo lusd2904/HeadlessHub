@@ -52,6 +52,30 @@ struct SettingsView: View {
                     EnginePicker(engines: viewModel.engines, path: $draft.defaultEnginePath)
                     Toggle("退出时确认关闭运行中的实例", isOn: $draft.confirmOnQuitWithRunningInstances)
                 }
+                Section("会话挂起与退出") {
+                    Toggle("启动软件时自动恢复上次打开的浏览器", isOn: $draft.restoreSessionOnLaunch)
+                    Toggle("启动时保持挂起（点击再唤醒，节省内存）", isOn: $draft.lazyWakeSuspendedOnLaunch)
+                        .disabled(!draft.restoreSessionOnLaunch)
+                    Toggle("关闭主窗口时隐藏到菜单栏常驻（不断开浏览器）", isOn: $draft.closeWindowHidesToMenuBar)
+                    Toggle("退出软件时保持外部 Chrome/Edge 在后台运行，下次自动重连", isOn: $draft.keepChromiumRunningOnQuit)
+                    Text("退出前会自动保存所有实例的标签页、浏览历史与会话登录态；勾选保持挂起可在下次启动时按需唤醒以节省内存。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Section("本地下载") {
+                    HStack {
+                        TextField("下载保存目录", text: $draft.downloadDirectory)
+                        Button("选择…") { chooseDownloadDirectory() }
+                        Button("打开") {
+                            let expanded = (draft.downloadDirectory as NSString).expandingTildeInPath
+                            NSWorkspace.shared.open(URL(fileURLWithPath: expanded, isDirectory: true))
+                        }
+                    }
+                    Toggle("按实例名称自动创建子文件夹", isOn: $draft.organizeDownloadsByInstance)
+                    Text("内置浏览器与本地 Chromium 触发的文件下载将自动直接保存至该目录；Docker 节点文件也可一键拉取到本地。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Section("外部 Chromium 引擎默认参数") {
                     HStack {
                         TextField("起始端口", value: $draft.portRangeStart, format: .number.grouping(.never))
@@ -95,5 +119,12 @@ struct SettingsView: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url { draft.dataRootDirectory = url.path }
+    }
+    private func chooseDownloadDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url { draft.downloadDirectory = url.path }
     }
 }

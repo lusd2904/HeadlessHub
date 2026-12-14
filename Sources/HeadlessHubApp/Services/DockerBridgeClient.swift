@@ -61,6 +61,14 @@ struct DockerLogEntry: Codable, Sendable {
     var message: String
 }
 
+struct DockerDownloadFile: Identifiable, Codable, Sendable, Equatable {
+    var name: String
+    var size: Int64
+    var modifiedAt: String?
+
+    var id: String { name }
+}
+
 enum DockerBridgeError: LocalizedError, Sendable {
     case invalidAddress
     case invalidResponse
@@ -135,6 +143,14 @@ struct DockerBridgeClient: Sendable {
         try await decode(LogsResponse.self, baseURL: baseURL, path: instancePath(id, "logs")).logs
     }
 
+    func listDownloads(baseURL: URL = Self.defaultBaseURL, id: String) async throws -> [DockerDownloadFile] {
+        try await decode(DownloadsResponse.self, baseURL: baseURL, path: instancePath(id, "downloads")).files
+    }
+
+    func downloadFile(baseURL: URL = Self.defaultBaseURL, id: String, filename: String) async throws -> Data {
+        try await request(baseURL: baseURL, path: ["api", "instances", id, "downloads", filename])
+    }
+
     private func instancePath(_ id: String, _ action: String) -> [String] { ["api", "instances", id, action] }
 
     private func command(baseURL: URL, path: [String], method: String = "POST", body: Data? = nil) async throws {
@@ -159,7 +175,7 @@ struct DockerBridgeClient: Sendable {
         request.httpBody = body
         request.timeoutInterval = path.last == "health" ? 4 : 60
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json, image/png", forHTTPHeaderField: "Accept")
+        request.setValue("application/json, image/png, */*", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw DockerBridgeError.invalidResponse }
@@ -172,6 +188,7 @@ struct DockerBridgeClient: Sendable {
 
     private struct InstancesResponse: Decodable, Sendable { var instances: [DockerBrowserInstance] }
     private struct LogsResponse: Decodable, Sendable { var logs: [DockerLogEntry] }
+    private struct DownloadsResponse: Decodable, Sendable { var files: [DockerDownloadFile] }
     private struct CommandResponse: Decodable, Sendable { var ok: Bool; var error: String? }
     private struct TextRequest: Encodable { var text: String; var pressEnter: Bool }
     private struct BatchRequest: Encodable {

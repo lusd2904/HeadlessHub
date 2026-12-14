@@ -11,6 +11,7 @@ struct OverviewGridView: View {
                 HStack(spacing: 12) {
                     stat("总实例数", value: "\(viewModel.profiles.count)", icon: "square.stack.3d.up", color: .blue)
                     stat("运行中", value: "\(viewModel.runningCount)", icon: "play.circle", color: .green)
+                    stat("已挂起", value: "\(viewModel.suspendedCount)", icon: "pause.circle", color: .indigo)
                     stat("总内存占用", value: String(format: "%.0f MB", viewModel.totalMemoryMB), icon: "memorychip", color: .purple)
                     stat("已探测引擎", value: "\(viewModel.engines.count)", icon: "shippingbox", color: .orange)
                 }
@@ -155,9 +156,22 @@ private struct OverviewInstanceCard: View {
                 Color(nsColor: .underPageBackgroundColor)
                 if let image = viewModel.screenshots[profile.id], runtime.status == .running {
                     Image(nsImage: image).resizable().scaledToFit()
+                } else if let image = viewModel.screenshots[profile.id], runtime.status == .suspended {
+                    Image(nsImage: image).resizable().scaledToFit().opacity(0.45)
+                    VStack(spacing: 6) {
+                        Image(systemName: "pause.circle.fill").font(.title2)
+                        Text("已挂起 · 点击唤醒").font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .onTapGesture {
+                        Task { await viewModel.start(profile) }
+                    }
                 } else {
                     VStack(spacing: 10) {
-                        Image(systemName: runtime.status == .running ? "photo" : "macwindow").font(.system(size: 30, weight: .light))
+                        Image(systemName: runtime.status == .running ? "photo" : (runtime.status == .suspended ? "pause.circle" : "macwindow"))
+                            .font(.system(size: 30, weight: .light))
                         Text(runtime.status == .running ? "等待页面画面" : runtime.status.displayName).font(.caption)
                     }.foregroundStyle(.secondary)
                 }

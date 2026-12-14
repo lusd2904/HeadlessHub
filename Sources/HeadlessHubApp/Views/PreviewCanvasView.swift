@@ -116,6 +116,23 @@ struct PreviewCanvasView: View {
                             }
                             .allowsHitTesting(false)
                         }
+                    } else if viewModel.runtime(profile.id).status == .suspended {
+                        if let snapshotImage = viewModel.screenshots[profile.id] {
+                            Image(nsImage: snapshotImage)
+                                .resizable()
+                                .scaledToFit()
+                                .opacity(0.28)
+                        }
+                        ContentUnavailableView {
+                            Label("浏览器实例已挂起", systemImage: "pause.circle.fill")
+                        } description: {
+                            Text("已保存 \(viewModel.pageTargets(profile.id).count) 个标签页与用户目录数据，点击唤醒继续浏览。")
+                        } actions: {
+                            StartStopButton(viewModel: viewModel, profile: profile)
+                                .buttonStyle(.borderedProminent)
+                        }
+                        .padding(24)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                     } else {
                         ContentUnavailableView {
                             Label("浏览器尚未启动", systemImage: "display")

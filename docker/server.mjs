@@ -259,6 +259,25 @@ async function start(i) {
     const targets = await refreshTargets(i);
     if (!targets.some(t => t.type === 'page')) { await requestJSON(i.internalPort, '/json/new?about:blank', 'PUT'); await refreshTargets(i); }
     i.wsUrl = rewrite(version.webSocketDebuggerUrl || '', i) || null;
+    if (version.webSocketDebuggerUrl) {
+      try {
+        const downloadDir = path.join(DATA_DIR, 'downloads', i.config.id);
+        await fs.mkdir(downloadDir, { recursive: true });
+        const browserUrl = new URL(version.webSocketDebuggerUrl);
+        const browserCdp = new CDPClient(i.internalPort, browserUrl.pathname + browserUrl.search);
+        i.clients.add(browserCdp);
+        try {
+          await browserCdp.connect();
+          await browserCdp.command('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadDir, eventsEnabled: false });
+          log(i, 'system', '已配置容器下载目录：' + downloadDir);
+        } finally {
+          browserCdp.close();
+          i.clients.delete(browserCdp);
+        }
+      } catch (error) {
+        log(i, 'system', '配置下载目录失败（已跳过）：' + error.message);
+      }
+    }
     await withPage(i, null, async () => {});
     if (child.exitCode !== null || child.signalCode !== null) throw new Error('Chromium 在启动过程中退出');
     i.status = 'running'; i.startedAt = new Date().toISOString();
@@ -524,26 +543,60 @@ const server = http.createServer(async (req, res) => {
       const instances = await allInstances(pathname.endsWith('start-all') ? start : stop);
       json(res, 200, { ok: true, instances }, req); return;
     }
-    const match = pathname.match(/^\/api\/instances\/([^/]+)(?:\/([^/]+))?$/);
+    const match = pathname.match(/^\/api\/instances\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?$/);
     if (match) {
       const i = profiles.get(decodeURIComponent(match[1]));
       if (!i) throw fail('实例不存在', 404);
       const action = match[2];
+      const subParam = match[3] ? decodeURIComponent(match[3]) : null;
       if (!action && req.method === 'DELETE') {
         await exclusive(i, async () => { await stop(i); profiles.delete(i.config.id); await persist(); });
         json(res, 200, { ok: true }, req); return;
       }
-      if (req.method === 'POST' && ['start', 'stop', 'restart'].includes(action)) {
+      if (req.method === 'POST' && !subParam && ['start', 'stop', 'restart'].includes(action)) {
         await exclusive(i, async () => { if (action !== 'start') await stop(i); if (action !== 'stop') await start(i); });
         json(res, 200, { ok: true, instance: publicInstance(i) }, req); return;
       }
-      if (action === 'logs' && req.method === 'GET') { json(res, 200, { logs: i.logs }, req); return; }
-      if (action === 'screenshot' && req.method === 'GET') {
+      if (action === 'logs' && !subParam && req.method === 'GET') { json(res, 200, { logs: i.logs }, req); return; }
+      if (action === 'downloads' && req.method === 'GET') {
+        const downloadDir = path.resolve(DATA_DIR, 'downloads', i.config.id);
+        await fs.mkdir(downloadDir, { recursive: true });
+        if (!subParam) {
+          const entries = await fs.readdir(downloadDir, { withFileTypes: true });
+          const files = [];
+          for (const entry of entries) {
+            if (!entry.isFile() || entry.name.endsWith('.crdownload')) continue;
+            const stat = await fs.stat(path.join(downloadDir, entry.name));
+            files.push({ name: entry.name, size: stat.size, modifiedAt: stat.mtime.toISOString() });
+          }
+          files.sort((a, b) => (b.modifiedAt || '').localeCompare(a.modifiedAt || ''));
+          json(res, 200, { files }, req); return;
+        }
+        if (subParam.includes('/') || subParam.includes('\\') || subParam === '.' || subParam === '..' || subParam.includes('..')) {
+          throw fail('文件名无效', 400);
+        }
+        const filePath = path.resolve(downloadDir, subParam);
+        if (!filePath.startsWith(downloadDir + path.sep)) throw fail('文件路径无效', 403);
+        const stat = await fs.stat(filePath).catch(() => null);
+        if (!stat || !stat.isFile()) throw fail('下载文件不存在', 404);
+        const fileData = await fs.readFile(filePath);
+        if (!res.destroyed) {
+          res.writeHead(200, {
+            ...corsHeaders(req),
+            'content-type': 'application/octet-stream',
+            'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(subParam)}`,
+            'content-length': fileData.length
+          });
+          res.end(fileData);
+        }
+        return;
+      }
+      if (action === 'screenshot' && !subParam && req.method === 'GET') {
         const png = await withPage(i, url.searchParams.get('targetId'), captureScreenshot);
         if (!res.destroyed) { res.writeHead(200, { ...corsHeaders(req), 'content-type': 'image/png', 'content-length': png.length }); res.end(png); }
         return;
       }
-      if (req.method === 'POST') {
+      if (req.method === 'POST' && !subParam) {
         if (action === 'navigate') {
           if (body.url === undefined) throw fail('网址不能为空');
           const dest = browserURL(body.url); await withPage(i, body.targetId, client => navigate(client, dest));

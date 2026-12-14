@@ -99,6 +99,11 @@ struct InstanceDetailView: View {
                 }
                 Spacer()
                 StartStopButton(viewModel: viewModel, profile: profile)
+                if runtime.status == .running {
+                    Button { Task { await viewModel.suspend(profile.id) } } label: { Label("挂起", systemImage: "pause.circle") }
+                        .disabled(viewModel.busyIDs.contains(profile.id))
+                        .help("保存标签页与会话登录态并释放内存")
+                }
                 Button { Task { await viewModel.start(profile, restart: true) } } label: { Label("重启", systemImage: "arrow.clockwise") }
                     .disabled(viewModel.busyIDs.contains(profile.id))
                 Button { viewModel.editorProfile = profile } label: { Label("编辑", systemImage: "slider.horizontal.3") }
@@ -176,6 +181,13 @@ struct InstanceDetailView: View {
                 }
                 .disabled(viewModel.busyIDs.contains(profile.id))
                 .help("清空此实例独立 Cookie 与缓存")
+            }
+            if isRunning {
+                Button { Task { await viewModel.suspend(profile.id) } } label: {
+                    Image(systemName: "pause.circle")
+                }
+                .disabled(viewModel.busyIDs.contains(profile.id))
+                .help("挂起此实例（保存标签页与会话状态，释放内存）")
             }
             Button { viewModel.showsInspectorPanels.toggle() } label: {
                 Image(systemName: "slider.horizontal.3")

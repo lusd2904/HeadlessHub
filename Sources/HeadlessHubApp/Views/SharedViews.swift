@@ -25,6 +25,7 @@ extension InstanceStatus {
         switch self {
         case .running: .green
         case .starting, .stopping: .orange
+        case .suspended: .indigo
         case .stopped: .secondary
         case .error: .red
         }
@@ -77,10 +78,19 @@ struct InstanceContextMenu: View {
     let profile: BrowserProfile
     var body: some View {
         let isEmbedded = viewModel.isEmbedded(profile)
-        Button("启动", systemImage: "play.fill") { Task { await viewModel.start(profile) } }
-            .disabled(!viewModel.runtime(profile.id).status.canStart || viewModel.busyIDs.contains(profile.id))
+        let status = viewModel.runtime(profile.id).status
+        Button(status == .suspended ? "唤醒" : "启动", systemImage: status == .suspended ? "bolt.circle.fill" : "play.fill") {
+            Task { await viewModel.start(profile) }
+        }
+        .disabled(!status.canStart || viewModel.busyIDs.contains(profile.id))
+        if status == .running {
+            Button("挂起（保存状态并释放内存）", systemImage: "pause.circle") {
+                Task { await viewModel.suspend(profile.id) }
+            }
+            .disabled(viewModel.busyIDs.contains(profile.id))
+        }
         Button("停止", systemImage: "stop.fill") { Task { await viewModel.stop(profile.id) } }
-            .disabled(!viewModel.runtime(profile.id).status.canStop || viewModel.busyIDs.contains(profile.id))
+            .disabled(!status.canStop || viewModel.busyIDs.contains(profile.id))
         Button("重新启动", systemImage: "arrow.clockwise") { Task { await viewModel.start(profile, restart: true) } }
             .disabled(viewModel.busyIDs.contains(profile.id))
         Divider()
@@ -131,7 +141,10 @@ struct StartStopButton: View {
                 else { await viewModel.start(profile) }
             }
         } label: {
-            Label(status.canStop ? "停止" : "启动", systemImage: status.canStop ? "stop.fill" : "play.fill")
+            Label(
+                status.canStop ? "停止" : (status == .suspended ? "唤醒" : "启动"),
+                systemImage: status.canStop ? "stop.fill" : (status == .suspended ? "bolt.circle.fill" : "play.fill")
+            )
         }
         .disabled(viewModel.busyIDs.contains(profile.id) || status == .stopping)
     }

@@ -149,6 +149,7 @@ private struct DockerInstanceWorkbench: View {
     @ViewState private var outputIsError = false
     @ViewState private var selectedPanel = 0
     @ViewState private var logEntries: [DockerLogEntry] = []
+    @ViewState private var downloadFiles: [DockerDownloadFile] = []
     @FocusState private var addressFocused: Bool
 
     private var pageURL: String { instance.targets.first(where: { $0.type == "page" })?.url ?? instance.initialURL }
@@ -185,6 +186,7 @@ private struct DockerInstanceWorkbench: View {
                 }.padding(10).tabItem { Label("实时画面", systemImage: "display") }.tag(0)
                 consolePanel.tabItem { Label("JavaScript", systemImage: "terminal") }.tag(1)
                 logsPanel.tabItem { Label("日志", systemImage: "doc.text") }.tag(2)
+                downloadsPanel.tabItem { Label("下载文件", systemImage: "arrow.down.circle") }.tag(3)
             }
         }.padding(14)
         .onAppear { address = pageURL }
@@ -196,7 +198,10 @@ private struct DockerInstanceWorkbench: View {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
             }
         }
-        .task(id: selectedPanel) { if selectedPanel == 2 { await refreshLogs() } }
+        .task(id: selectedPanel) {
+            if selectedPanel == 2 { await refreshLogs() }
+            else if selectedPanel == 3 { await refreshDownloads() }
+        }
     }
 
     private var screenshotCanvas: some View {
@@ -259,6 +264,47 @@ private struct DockerInstanceWorkbench: View {
         }.padding(12)
     }
 
+    private var downloadsPanel: some View {
+        VStack {
+            HStack {
+                Text("容器内已下载文件").font(.headline)
+                Spacer()
+                Button("刷新文件") { Task { await refreshDownloads() } }
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(downloadFiles) { file in
+                        HStack(spacing: 10) {
+                            Image(systemName: "doc.fill").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(file.name).font(.callout).lineLimit(1)
+                                Text(ByteCountFormatter.string(fromByteCount: max(0, file.size), countStyle: .file))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("保存到本地") {
+                                Task {
+                                    await viewModel.saveDockerDownloadToLocal(instance: instance, file: file)
+                                    viewModel.showsDownloadsPopover = true
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                        .padding(8)
+                        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    if downloadFiles.isEmpty {
+                        Text("容器内尚无下载文件。在容器浏览器内触发下载后点击右上角“刷新文件”，即可一键保存到本地下载目录。")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding()
+                    }
+                }
+            }
+        }.padding(12)
+    }
+
     private func navigate() { let value = address; Task { await viewModel.navigateDocker(instance.id, to: value) } }
     private func sendText() {
         let text = inputText
@@ -267,6 +313,7 @@ private struct DockerInstanceWorkbench: View {
         Task { await viewModel.insertDockerText(instance.id, text: text, pressEnter: enter) }
     }
     private func refreshLogs() async { if let entries = await viewModel.dockerLogs(instance.id) { logEntries = entries } }
+    private func refreshDownloads() async { if let files = await viewModel.dockerDownloads(instance.id) { downloadFiles = files } }
     private func fittedRect(imageSize: CGSize, in available: CGSize) -> CGRect {
         guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
         let scale = min(available.width / imageSize.width, available.height / imageSize.height)

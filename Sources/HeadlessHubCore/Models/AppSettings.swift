@@ -10,6 +10,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var confirmOnQuitWithRunningInstances: Bool
     public var enableGPUAcceleration: Bool
     public var defaultHeadlessMode: Bool
+    public var restoreSessionOnLaunch: Bool
+    public var lazyWakeSuspendedOnLaunch: Bool
+    public var keepChromiumRunningOnQuit: Bool
+    public var closeWindowHidesToMenuBar: Bool
+    public var downloadDirectory: String
+    public var organizeDownloadsByInstance: Bool
 
     enum CodingKeys: String, CodingKey {
         case defaultEnginePath
@@ -21,6 +27,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case confirmOnQuitWithRunningInstances
         case enableGPUAcceleration
         case defaultHeadlessMode
+        case restoreSessionOnLaunch
+        case lazyWakeSuspendedOnLaunch
+        case keepChromiumRunningOnQuit
+        case closeWindowHidesToMenuBar
+        case downloadDirectory
+        case organizeDownloadsByInstance
     }
 
     public init(
@@ -32,7 +44,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         customEnginePaths: [String] = [],
         confirmOnQuitWithRunningInstances: Bool = false,
         enableGPUAcceleration: Bool = true,
-        defaultHeadlessMode: Bool = false
+        defaultHeadlessMode: Bool = false,
+        restoreSessionOnLaunch: Bool = true,
+        lazyWakeSuspendedOnLaunch: Bool = false,
+        keepChromiumRunningOnQuit: Bool = false,
+        closeWindowHidesToMenuBar: Bool = true,
+        downloadDirectory: String = AppSettings.defaultDownloadDirectory(),
+        organizeDownloadsByInstance: Bool = false
     ) {
         self.defaultEnginePath = defaultEnginePath
         self.portRangeStart = portRangeStart
@@ -43,6 +61,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.confirmOnQuitWithRunningInstances = confirmOnQuitWithRunningInstances
         self.enableGPUAcceleration = enableGPUAcceleration
         self.defaultHeadlessMode = defaultHeadlessMode
+        self.restoreSessionOnLaunch = restoreSessionOnLaunch
+        self.lazyWakeSuspendedOnLaunch = lazyWakeSuspendedOnLaunch
+        self.keepChromiumRunningOnQuit = keepChromiumRunningOnQuit
+        self.closeWindowHidesToMenuBar = closeWindowHidesToMenuBar
+        self.downloadDirectory = downloadDirectory
+        self.organizeDownloadsByInstance = organizeDownloadsByInstance
     }
 
     public init(from decoder: Decoder) throws {
@@ -56,6 +80,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.confirmOnQuitWithRunningInstances = try container.decodeIfPresent(Bool.self, forKey: .confirmOnQuitWithRunningInstances) ?? false
         self.enableGPUAcceleration = try container.decodeIfPresent(Bool.self, forKey: .enableGPUAcceleration) ?? true
         self.defaultHeadlessMode = try container.decodeIfPresent(Bool.self, forKey: .defaultHeadlessMode) ?? false
+        self.restoreSessionOnLaunch = try container.decodeIfPresent(Bool.self, forKey: .restoreSessionOnLaunch) ?? true
+        self.lazyWakeSuspendedOnLaunch = try container.decodeIfPresent(Bool.self, forKey: .lazyWakeSuspendedOnLaunch) ?? false
+        self.keepChromiumRunningOnQuit = try container.decodeIfPresent(Bool.self, forKey: .keepChromiumRunningOnQuit) ?? false
+        self.closeWindowHidesToMenuBar = try container.decodeIfPresent(Bool.self, forKey: .closeWindowHidesToMenuBar) ?? true
+        self.downloadDirectory = try container.decodeIfPresent(String.self, forKey: .downloadDirectory) ?? AppSettings.defaultDownloadDirectory()
+        self.organizeDownloadsByInstance = try container.decodeIfPresent(Bool.self, forKey: .organizeDownloadsByInstance) ?? false
     }
 
     public static func defaultDataRootDirectory() -> String {
@@ -65,5 +95,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
             .appendingPathComponent("HeadlessHub", isDirectory: true)
             .appendingPathComponent("Data", isDirectory: true)
             .path
+    }
+
+    public static func defaultDownloadDirectory() -> String {
+        FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true).path
     }
 }

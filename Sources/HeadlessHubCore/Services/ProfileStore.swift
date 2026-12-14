@@ -25,6 +25,107 @@ public final class ProfileStore: ProfileStoring, Sendable {
         try lock.withLock { try save(settings, name: "settings.json") }
     }
 
+    public func loadWorkspaceSession() throws -> WorkspaceSessionSnapshot? {
+        try lock.withLock {
+            let url = baseDirectoryURL.appendingPathComponent("session-state.json")
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            let data: Data
+            do { data = try Data(contentsOf: url) }
+            catch { throw ProfileStoreError.readFailed(path: url.path, message: error.localizedDescription) }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            do { return try decoder.decode(WorkspaceSessionSnapshot.self, from: data) }
+            catch { throw ProfileStoreError.decodingFailed(path: url.path, message: error.localizedDescription) }
+        }
+    }
+
+    public func saveWorkspaceSession(_ snapshot: WorkspaceSessionSnapshot) throws {
+        try lock.withLock {
+            try save(snapshot, name: "session-state.json")
+        }
+    }
+
+    public func saveSuspendedArtifact(_ data: Data, profileID: UUID, filename: String) throws {
+        let safeName = try validatedArtifactFilename(filename)
+        try lock.withLock {
+            let dir = suspendedDirectory(for: profileID)
+            let url = dir.appendingPathComponent(safeName, isDirectory: false)
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+                if safeName.hasSuffix(".state") || safeName.hasSuffix(".json") {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                }
+            } catch {
+                throw ProfileStoreError.writeFailed(path: url.path, message: error.localizedDescription)
+            }
+        }
+    }
+
+    public func loadSuspendedArtifact(profileID: UUID, filename: String) -> Data? {
+        guard let safeName = try? validatedArtifactFilename(filename) else { return nil }
+        return lock.withLock {
+            let url = suspendedDirectory(for: profileID).appendingPathComponent(safeName, isDirectory: false)
+            return try? Data(contentsOf: url)
+        }
+    }
+
+    public func saveSessionCookies(_ cookies: [SavedCookieSnapshot], for profileID: UUID) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data: Data
+        do { data = try encoder.encode(cookies) }
+        catch { throw ProfileStoreError.encodingFailed(error.localizedDescription) }
+        try saveSuspendedArtifact(data, profileID: profileID, filename: "session-cookies.json")
+    }
+
+    public func loadSessionCookies(for profileID: UUID) -> [SavedCookieSnapshot] {
+        guard let data = loadSuspendedArtifact(profileID: profileID, filename: "session-cookies.json") else {
+            return []
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([SavedCookieSnapshot].self, from: data)) ?? []
+    }
+
+    public func removeSuspendedArtifacts(for profileID: UUID) {
+        lock.withLock {
+            let dir = suspendedDirectory(for: profileID)
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    public func pruneSuspendedArtifacts(keeping validProfileIDs: Set<UUID>) {
+        lock.withLock {
+            let root = baseDirectoryURL.appendingPathComponent("suspended-sessions", isDirectory: true)
+            guard let items = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else {
+                return
+            }
+            let validStrings = Set(validProfileIDs.map(\.uuidString))
+            for item in items where !validStrings.contains(item.lastPathComponent) {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
+    }
+
+    private func suspendedDirectory(for profileID: UUID) -> URL {
+        baseDirectoryURL
+            .appendingPathComponent("suspended-sessions", isDirectory: true)
+            .appendingPathComponent(profileID.uuidString, isDirectory: true)
+    }
+
+    private func validatedArtifactFilename(_ filename: String) throws -> String {
+        guard !filename.isEmpty,
+              !filename.contains("/"),
+              !filename.contains("\\"),
+              !filename.contains(".."),
+              filename != "." else {
+            throw ProfileStoreError.invalidDataDirectory(filename)
+        }
+        return filename
+    }
+
     public func persistentDataDirectory(for profileID: UUID, root: String) -> URL {
         let path = root.isEmpty ? AppSettings.defaultDataRootDirectory() : root
         return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)

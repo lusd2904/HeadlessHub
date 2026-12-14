@@ -58,11 +58,35 @@ struct EmbeddedBrowserView: View {
     let profile: BrowserProfile
 
     var body: some View {
-        let isRunning = viewModel.runtime(profile.id).status == .running
+        let runtime = viewModel.runtime(profile.id)
+        let isRunning = runtime.status == .running
+        let isSuspended = runtime.status == .suspended
         let _ = viewModel.embeddedNavRevision
         if isRunning, let webView = viewModel.embeddedBrowserManager.activeWebView(for: profile.id) {
             EmbeddedWebViewContainer(webView: webView)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if isSuspended {
+            ZStack {
+                Color(nsColor: .textBackgroundColor)
+                if let snapshotImage = viewModel.screenshots[profile.id] {
+                    Image(nsImage: snapshotImage)
+                        .resizable()
+                        .scaledToFit()
+                        .opacity(0.28)
+                }
+                ContentUnavailableView {
+                    Label("浏览器实例已挂起", systemImage: "pause.circle.fill")
+                } description: {
+                    Text("已保存当前 \(viewModel.pageTargets(profile.id).count) 个标签页、浏览历史与会话登录态，内存已释放。")
+                } actions: {
+                    StartStopButton(viewModel: viewModel, profile: profile)
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding(24)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding(24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView {
                 Label("内置隔离浏览器尚未启动", systemImage: "macwindow")

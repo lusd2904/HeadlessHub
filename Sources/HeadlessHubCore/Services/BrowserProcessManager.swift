@@ -45,6 +45,8 @@ public actor BrowserProcessManager: BrowserProcessManaging {
     private let syncRegistry = SynchronousProcessRegistry()
     private var runtimes: [UUID: BrowserInstanceRuntime] = [:]
     private var processes: [UUID: Process] = [:]
+    private var detachedPIDs: [UUID: Int32] = [:]
+    private var detachedEphemeralDirs: [UUID: URL] = [:]
     private var handles: [UUID: Handles] = [:]
     private var subscribers: [UUID: AsyncStream<BrowserInstanceRuntime>.Continuation] = [:]
 
@@ -242,32 +244,104 @@ public actor BrowserProcessManager: BrowserProcessManaging {
         syncRegistry.remove(id)
     }
 
-    public func stopInstance(profileID: UUID) async {
-        guard let process = processes[profileID] else { return }
-        var runtime = self.runtime(for: profileID)
-        let releasedPort = runtime.debugPort
-        runtime.status = .stopping; publish(runtime)
-        if process.isRunning {
-            let rootPID = process.processIdentifier
-            let children = Self.descendantPIDs(of: [rootPID])
-            process.terminate()
-            let deadline = Date().addingTimeInterval(3)
-            while process.isRunning && Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
-            if process.isRunning {
-                for childPID in children { Darwin.kill(childPID, SIGKILL) }
-                Darwin.kill(rootPID, SIGKILL)
-            }
-            let killDeadline = Date().addingTimeInterval(1)
-            while process.isRunning && Date() < killDeadline { try? await Task.sleep(for: .milliseconds(25)) }
+    public func reattachInstance(profile: BrowserProfile, pid: Int32, port: Int, enginePath: String, dataDir: String) async throws -> BrowserInstanceRuntime {
+        let id = profile.id
+        let old = runtime(for: id)
+        guard old.status != .starting && old.status != .running && old.status != .stopping else {
+            throw BrowserProcessError.alreadyRunning(id)
         }
-        closePipes(profileID)
-        let savedHandles = handles[profileID]
-        stopReadersAndForget(profileID)
-        if let releasedPort { portAllocator.releasePort(releasedPort) }
-        if let savedHandles, savedHandles.ephemeral { try? profileStore.removeDataDirectory(at: savedHandles.directory) }
-        runtime = self.runtime(for: profileID); runtime.status = .stopped; runtime.exitCode = process.terminationStatus
-        runtime.pid = nil; runtime.debugPort = nil; runtime.metrics = nil
+        guard pid > 0, Darwin.kill(pid, 0) == 0 else {
+            throw BrowserProcessError.notRunning(id)
+        }
+        let version = try await cdpClient.fetchVersion(port: port)
+        let targets = (try? await cdpClient.listTargets(port: port)) ?? []
+        _ = try? portAllocator.allocatePort(preferred: port, range: port...port, excluding: [])
+        detachedPIDs[id] = pid
+        if profile.dataDirMode == .ephemeral && (profile.customDataDir?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            detachedEphemeralDirs[id] = URL(fileURLWithPath: dataDir, isDirectory: true)
+        }
+        var runtime = BrowserInstanceRuntime(
+            profileID: id,
+            status: .running,
+            pid: pid,
+            debugPort: port,
+            enginePath: enginePath,
+            effectiveDataDir: dataDir,
+            startedAt: Date(),
+            versionInfo: version,
+            targets: targets,
+            activeTargetID: targets.first(where: { $0.type == "page" })?.id,
+            logs: old.logs
+        )
+        runtime.logs.append(InstanceLogEntry(stream: .system, message: "已重新接管后台运行中的浏览器进程（PID \(pid)，端口 \(port)）。"))
+        if runtime.logs.count > 500 { runtime.logs.removeFirst(runtime.logs.count - 500) }
         publish(runtime)
+        return runtime
+    }
+
+    public func stopInstance(profileID: UUID) async {
+        if let process = processes[profileID] {
+            var runtime = self.runtime(for: profileID)
+            let releasedPort = runtime.debugPort
+            runtime.status = .stopping; publish(runtime)
+            if process.isRunning {
+                let rootPID = process.processIdentifier
+                let children = Self.descendantPIDs(of: [rootPID])
+                process.terminate()
+                let deadline = Date().addingTimeInterval(3)
+                while process.isRunning && Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+                if process.isRunning {
+                    for childPID in children { Darwin.kill(childPID, SIGKILL) }
+                    Darwin.kill(rootPID, SIGKILL)
+                }
+                let killDeadline = Date().addingTimeInterval(1)
+                while process.isRunning && Date() < killDeadline { try? await Task.sleep(for: .milliseconds(25)) }
+            }
+            closePipes(profileID)
+            let savedHandles = handles[profileID]
+            stopReadersAndForget(profileID)
+            if let releasedPort { portAllocator.releasePort(releasedPort) }
+            if let savedHandles, savedHandles.ephemeral { try? profileStore.removeDataDirectory(at: savedHandles.directory) }
+            runtime = self.runtime(for: profileID); runtime.status = .stopped; runtime.exitCode = process.terminationStatus
+            runtime.pid = nil; runtime.debugPort = nil; runtime.metrics = nil
+            publish(runtime)
+            return
+        }
+
+        if let detachedPID = detachedPIDs.removeValue(forKey: profileID) {
+            var runtime = self.runtime(for: profileID)
+            let releasedPort = runtime.debugPort
+            runtime.status = .stopping
+            publish(runtime)
+            if Darwin.kill(detachedPID, 0) == 0 {
+                let children = Self.descendantPIDs(of: [detachedPID])
+                Darwin.kill(detachedPID, SIGTERM)
+                let deadline = Date().addingTimeInterval(3)
+                while Darwin.kill(detachedPID, 0) == 0 && Date() < deadline {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                if Darwin.kill(detachedPID, 0) == 0 {
+                    for childPID in children { Darwin.kill(childPID, SIGKILL) }
+                    Darwin.kill(detachedPID, SIGKILL)
+                }
+                let killDeadline = Date().addingTimeInterval(1)
+                while Darwin.kill(detachedPID, 0) == 0 && Date() < killDeadline {
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+            }
+            if let releasedPort { portAllocator.releasePort(releasedPort) }
+            if let ephemeralDir = detachedEphemeralDirs.removeValue(forKey: profileID) {
+                try? profileStore.removeDataDirectory(at: ephemeralDir)
+            }
+            runtime = self.runtime(for: profileID)
+            runtime.status = .stopped
+            runtime.pid = nil
+            runtime.debugPort = nil
+            runtime.metrics = nil
+            runtime.logs.append(InstanceLogEntry(stream: .system, message: "已停止接管的浏览器进程。"))
+            if runtime.logs.count > 500 { runtime.logs.removeFirst(runtime.logs.count - 500) }
+            publish(runtime)
+        }
     }
 
     public func restartInstance(profile: BrowserProfile, engine: BrowserEngine, settings: AppSettings) async throws -> BrowserInstanceRuntime {
@@ -285,10 +359,25 @@ public actor BrowserProcessManager: BrowserProcessManaging {
     }
 
     public func stopAll() async {
-        let ids = Array(processes.keys)
+        let ids = Array(Set(processes.keys).union(detachedPIDs.keys))
         await withTaskGroup(of: Void.self) { group in
             for id in ids { group.addTask { await self.stopInstance(profileID: id) } }
         }
+    }
+
+    public func detachAllWithoutTerminating() async {
+        let ids = Array(processes.keys)
+        for id in ids {
+            closePipes(id)
+            if let process = processes[id] {
+                process.terminationHandler = nil
+            }
+            handles.removeValue(forKey: id)
+            processes.removeValue(forKey: id)
+            syncRegistry.remove(id)
+        }
+        detachedPIDs.removeAll()
+        detachedEphemeralDirs.removeAll()
     }
 
     public func refreshTargets(for profileID: UUID) async throws -> [CDPTarget] {
@@ -305,6 +394,22 @@ public actor BrowserProcessManager: BrowserProcessManaging {
     }
 
     public func refreshAllMetrics() async {
+        // Detect detached Chromium processes that exited externally
+        for (id, pid) in detachedPIDs where Darwin.kill(pid, 0) != 0 {
+            detachedPIDs.removeValue(forKey: id)
+            var value = runtime(for: id)
+            if let port = value.debugPort { portAllocator.releasePort(port) }
+            if let ephemeralDir = detachedEphemeralDirs.removeValue(forKey: id) {
+                try? profileStore.removeDataDirectory(at: ephemeralDir)
+            }
+            value.status = .stopped
+            value.pid = nil
+            value.debugPort = nil
+            value.metrics = nil
+            value.logs.append(InstanceLogEntry(stream: .system, message: "接管的浏览器进程已退出。"))
+            if value.logs.count > 500 { value.logs.removeFirst(value.logs.count - 500) }
+            publish(value)
+        }
         let pids = runtimes.values.compactMap { $0.status == .running ? $0.pid : nil }
         let metrics = await metricsReader.readMetrics(for: pids)
         for (_, var value) in runtimes where value.status == .running {
@@ -319,16 +424,24 @@ public actor BrowserProcessManager: BrowserProcessManaging {
     public nonisolated func terminateAllSynchronously() {
         let entries = syncRegistry.snapshot()
         let rootPIDs = entries.filter { $0.process.isRunning }.map { $0.process.processIdentifier }
-        let treePIDs = Array(Set(rootPIDs + Self.descendantPIDs(of: rootPIDs)))
-        for pid in treePIDs { Darwin.kill(pid, SIGTERM) }
-        let deadline = Date().addingTimeInterval(1.5)
-        while Date() < deadline && (entries.contains(where: { $0.process.isRunning }) || treePIDs.contains(where: { Darwin.kill($0, 0) == 0 })) {
+        guard !rootPIDs.isEmpty else {
+            for entry in entries { if let directory = entry.directory { try? FileManager.default.removeItem(at: directory) } }
+            return
+        }
+        // Send SIGTERM only to root browser processes first so SQLite cookies/session data flush cleanly
+        for pid in rootPIDs { Darwin.kill(pid, SIGTERM) }
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline && (entries.contains(where: { $0.process.isRunning }) || rootPIDs.contains(where: { Darwin.kill($0, 0) == 0 })) {
             Thread.sleep(forTimeInterval: 0.025)
         }
-        for pid in treePIDs where Darwin.kill(pid, 0) == 0 { Darwin.kill(pid, SIGKILL) }
-        let killDeadline = Date().addingTimeInterval(0.5)
-        while Date() < killDeadline && (entries.contains(where: { $0.process.isRunning }) || treePIDs.contains(where: { Darwin.kill($0, 0) == 0 })) {
-            Thread.sleep(forTimeInterval: 0.02)
+        let remainingRoots = rootPIDs.filter { Darwin.kill($0, 0) == 0 }
+        if !remainingRoots.isEmpty {
+            let treePIDs = Array(Set(remainingRoots + Self.descendantPIDs(of: remainingRoots)))
+            for pid in treePIDs where Darwin.kill(pid, 0) == 0 { Darwin.kill(pid, SIGKILL) }
+            let killDeadline = Date().addingTimeInterval(0.5)
+            while Date() < killDeadline && treePIDs.contains(where: { Darwin.kill($0, 0) == 0 }) {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
         }
         for entry in entries { if let directory = entry.directory { try? FileManager.default.removeItem(at: directory) } }
     }

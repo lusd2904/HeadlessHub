@@ -50,12 +50,16 @@ final class AppViewModel {
     var isDetectingEngines = false
     var showsInspectorPanels = false
     var busyIDs: Set<UUID> = []
+    var suspendingIDs: Set<UUID> = []
     var navigatingIDs: Set<UUID> = []
     var pinnedViewports: [UUID: ViewportSize] = [:]
     var targetStreamFPS: Int = 60
     var liveFPS: [UUID: Int] = [:]
     var overviewLiveGrid = false
     var embeddedNavRevision = 0
+    var downloads: [DownloadItem] = []
+    var showsDownloadsPopover = false
+    var suspendedSnapshots: [UUID: SuspendedInstanceSnapshot] = [:]
     @ObservationIgnored let embeddedBrowserManager = EmbeddedBrowserManager()
     var dockerBaseURL = "http://127.0.0.1:18787" {
         didSet {
@@ -95,6 +99,9 @@ final class AppViewModel {
     @ObservationIgnored var liveFrameRenderer: (@MainActor (UUID, CGImage, ViewportSize) -> Void)?
     @ObservationIgnored private let dockerClient = DockerBridgeClient()
     @ObservationIgnored private var dockerCapturingIDs: Set<String> = []
+    @ObservationIgnored private var cdpDownloadMonitors: [UUID: CDPDownloadMonitor] = [:]
+    @ObservationIgnored private var lastCheckpointDate = Date.distantPast
+    @ObservationIgnored private var isTerminating = false
 
     init(engineDetector: any EngineDetecting, profileStore: any ProfileStoring, processManager: any BrowserProcessManaging, cdpClient: any CDPClientProtocol) {
         self.engineDetector = engineDetector
@@ -106,9 +113,21 @@ final class AppViewModel {
             self.runtimes[profileID] = runtime
             self.embeddedNavRevision += 1
         }
+        self.embeddedBrowserManager.downloadDirectoryProvider = { [weak self] profileID in
+            self?.resolveDownloadDirectory(for: profileID)
+                ?? URL(fileURLWithPath: AppSettings.defaultDownloadDirectory(), isDirectory: true)
+        }
+        self.embeddedBrowserManager.profileNameProvider = { [weak self] profileID in
+            self?.profile(profileID)?.name ?? "内置浏览器"
+        }
+        self.embeddedBrowserManager.onDownloadUpdate = { [weak self] item in
+            self?.upsertDownload(item)
+        }
     }
 
     var runningCount: Int { runtimes.values.filter { $0.status == .running }.count }
+    var suspendedCount: Int { runtimes.values.filter { $0.status == .suspended }.count }
+    var activeDownloadCount: Int { downloads.filter { $0.status == .inProgress }.count }
     var totalMemoryMB: Double { runtimes.values.filter { $0.status == .running }.reduce(0) { $0 + ($1.metrics?.memoryMB ?? 0) } }
     var filteredProfiles: [BrowserProfile] {
         profiles.filter { profile in
@@ -167,16 +186,26 @@ final class AppViewModel {
             let stream = await processManager.runtimeUpdates()
             for await runtime in stream {
                 guard !Task.isCancelled, let self else { break }
+                if self.embeddedBrowserManager.hasSession(for: runtime.profileID) {
+                    continue
+                }
+                if runtime.status == .stopped && (self.suspendingIDs.contains(runtime.profileID) || self.runtimes[runtime.profileID]?.status == .suspended) {
+                    continue
+                }
                 self.runtimes[runtime.profileID] = runtime
                 if runtime.status != .running {
                     self.screenshots[runtime.profileID] = nil
                     self.screenshotData[runtime.profileID] = nil
                     self.screenshotViewports[runtime.profileID] = nil
                     self.appliedViewports[runtime.profileID] = nil
+                    Task { [weak self] in await self?.closeCDPDownloadMonitor(for: runtime.profileID) }
                 }
             }
         }
         await detectEngines()
+        if settings.restoreSessionOnLaunch {
+            await restoreWorkspaceSessionOnLaunch()
+        }
         pollingTask = Task { [weak self] in
             var lastMetrics = Date.distantPast
             var lastDockerCheck = Date()
@@ -187,6 +216,10 @@ final class AppViewModel {
                 if now.timeIntervalSince(lastMetrics) >= max(1, self.settings.autoRefreshIntervalSeconds) {
                     await self.processManager.refreshAllMetrics()
                     lastMetrics = now
+                }
+                if !self.isTerminating && now.timeIntervalSince(self.lastCheckpointDate) >= 15 {
+                    self.lastCheckpointDate = now
+                    await self.checkpointWorkspaceSession(includeScreenshots: false, includeCookies: true)
                 }
                 if !self.dockerBusy && self.selection != .docker && now.timeIntervalSince(lastDockerCheck) >= 10 {
                     lastDockerCheck = now
@@ -270,6 +303,7 @@ final class AppViewModel {
         defer { busyIDs.remove(profile.id) }
         let oldRuntime = runtime(profile.id)
         if activeStreamProfileID == profile.id { await detachLiveStream() }
+        await closeCDPDownloadMonitor(for: profile.id)
         if embeddedBrowserManager.hasSession(for: profile.id) {
             _ = embeddedBrowserManager.stop(profileID: profile.id)
         }
@@ -285,6 +319,8 @@ final class AppViewModel {
                     try profileStore.removeDataDirectory(at: directory)
                 }
             }
+            profileStore.removeSuspendedArtifacts(for: profile.id)
+            suspendedSnapshots.removeValue(forKey: profile.id)
             let next = profiles.filter { $0.id != profile.id }
             try profileStore.saveProfiles(next)
             profiles = next
@@ -321,15 +357,21 @@ final class AppViewModel {
         } catch { report(error); return false }
     }
     func start(_ profile: BrowserProfile, restart: Bool = false) async {
+        if !restart, let snapshot = suspendedSnapshots[profile.id] {
+            await resumeFromSnapshot(profile, snapshot: snapshot)
+            return
+        }
         guard !busyIDs.contains(profile.id) else { return }
         guard let engine = engine(for: profile) else { errorMessage = "找不到可用浏览器引擎，请在设置中探测或手动添加。"; return }
         busyIDs.insert(profile.id)
         defer { busyIDs.remove(profile.id) }
+        suspendedSnapshots.removeValue(forKey: profile.id)
         if engine.isEmbedded {
             if restart || embeddedBrowserManager.hasSession(for: profile.id) {
                 _ = embeddedBrowserManager.stop(profileID: profile.id)
             }
             if runtime(profile.id).status.isActive {
+                await closeCDPDownloadMonitor(for: profile.id)
                 await processManager.stopInstance(profileID: profile.id)
             }
             runtimes[profile.id] = embeddedBrowserManager.start(profile: profile)
@@ -347,11 +389,13 @@ final class AppViewModel {
             let result: BrowserInstanceRuntime
             if restart {
                 if activeStreamProfileID == profile.id { await detachLiveStream() }
+                await closeCDPDownloadMonitor(for: profile.id)
                 result = try await processManager.restartInstance(profile: profile, engine: engine, settings: settings)
             } else {
                 result = try await processManager.startInstance(profile: profile, engine: engine, settings: settings)
             }
             runtimes[profile.id] = result
+            await attachCDPDownloadMonitor(for: profile.id, runtime: result)
             await capture(profile.id)
         } catch { report(error) }
     }
@@ -360,6 +404,8 @@ final class AppViewModel {
         busyIDs.insert(id)
         defer { busyIDs.remove(id) }
         await embeddedBrowserManager.clearWebsiteData(for: id)
+        profileStore.removeSuspendedArtifacts(for: id)
+        suspendedSnapshots.removeValue(forKey: id)
         screenshots[id] = nil
         screenshotData[id] = nil
         if embeddedBrowserManager.hasSession(for: id) {
@@ -400,18 +446,23 @@ final class AppViewModel {
     func stop(_ id: UUID) async {
         guard !busyIDs.contains(id) else { return }
         busyIDs.insert(id)
+        suspendedSnapshots.removeValue(forKey: id)
+        profileStore.removeSuspendedArtifacts(for: id)
         if embeddedBrowserManager.hasSession(for: id) {
             runtimes[id] = embeddedBrowserManager.stop(profileID: id)
             screenshots[id] = nil
             screenshotData[id] = nil
             screenshotViewports[id] = nil
             busyIDs.remove(id)
+            await checkpointWorkspaceSession(includeScreenshots: false, includeCookies: false)
             return
         }
         if activeStreamProfileID == id { await detachLiveStream() }
+        await closeCDPDownloadMonitor(for: id)
         await processManager.stopInstance(profileID: id)
         runtimes[id] = await processManager.runtime(for: id)
         busyIDs.remove(id)
+        await checkpointWorkspaceSession(includeScreenshots: false, includeCookies: false)
     }
     func startAll() async {
         let candidates = profiles.filter { runtime($0.id).status.canStart }
@@ -424,7 +475,10 @@ final class AppViewModel {
     func stopAll() async {
         embeddedBrowserManager.stopAll()
         await detachLiveStream()
+        await closeAllCDPDownloadMonitors()
         await processManager.stopAll()
+        suspendedSnapshots.removeAll()
+        await checkpointWorkspaceSession(includeScreenshots: false, includeCookies: false)
     }
     func refreshTargets(_ id: UUID) async throws {
         guard let port = runtime(id).debugPort else { throw BrowserProcessError.missingDebugPort(id) }
@@ -863,8 +917,16 @@ final class AppViewModel {
             guard (1...65535).contains(candidate.portRangeStart), (candidate.portRangeStart...65535).contains(candidate.portRangeEnd) else { throw PortAllocatorError.invalidRange(start: candidate.portRangeStart, end: candidate.portRangeEnd) }
             guard candidate.autoRefreshIntervalSeconds.isFinite, candidate.autoRefreshIntervalSeconds >= 1 else { throw BrowserProcessError.invalidConfiguration("自动刷新间隔至少为 1 秒。") }
             guard candidate.dataRootDirectory.hasPrefix("/") else { throw BrowserProcessError.invalidConfiguration("数据根目录必须为绝对路径。") }
+            let expandedDownloadDir = (candidate.downloadDirectory as NSString).expandingTildeInPath
+            guard !expandedDownloadDir.isEmpty, expandedDownloadDir.hasPrefix("/") else {
+                throw BrowserProcessError.invalidConfiguration("下载保存目录必须为有效的绝对路径（或以 ~/ 开头）。")
+            }
             try profileStore.saveSettings(candidate)
             settings = candidate
+            for (profileID, monitor) in cdpDownloadMonitors {
+                let dir = resolveDownloadDirectory(for: profileID)
+                Task { try? await monitor.updateDownloadDirectory(dir) }
+            }
             return true
         } catch { report(error); return false }
     }
@@ -1032,5 +1094,466 @@ final class AppViewModel {
 
     func dockerPlaywrightCode(_ instance: DockerBrowserInstance) -> String {
         "import { chromium } from 'playwright';\nconst browser = await chromium.connectOverCDP(" + quotedJS(dockerEndpoint(instance)) + ");\nconst context = browser.contexts()[0];\nconst page = context.pages()[0];"
+    }
+
+    func dockerDownloads(_ id: String) async -> [DockerDownloadFile]? {
+        let address = dockerBaseURL
+        do {
+            let url = try dockerNodeURL()
+            let files = try await dockerClient.listDownloads(baseURL: url, id: id)
+            return dockerBaseURL == address && !Task.isCancelled ? files : nil
+        } catch {
+            if dockerBaseURL == address, !Task.isCancelled { dockerError = error.localizedDescription }
+            return nil
+        }
+    }
+
+    func saveDockerDownloadToLocal(instance: DockerBrowserInstance, file: DockerDownloadFile) async {
+        let downloadID = "docker-\(instance.id)-\(file.name)-\(UUID().uuidString.prefix(6))"
+        let initial = DownloadItem(
+            id: downloadID,
+            profileID: nil,
+            profileName: "Docker · \(instance.name)",
+            sourceKind: .dockerNode,
+            filename: file.name,
+            totalBytes: file.size,
+            status: .inProgress
+        )
+        upsertDownload(initial)
+        let address = dockerBaseURL
+        do {
+            let url = try dockerNodeURL()
+            let data = try await dockerClient.downloadFile(baseURL: url, id: instance.id, filename: file.name)
+            guard dockerBaseURL == address else { return }
+            let targetDir = resolveDownloadDirectory(for: nil, subfolderName: settings.organizeDownloadsByInstance ? instance.name : nil)
+            let dest = DownloadPathHelper.uniqueDestinationURL(in: targetDir, suggestedFilename: file.name)
+            try data.write(to: dest, options: .atomic)
+            var finished = initial
+            finished.filename = dest.lastPathComponent
+            finished.destinationPath = dest.path
+            finished.receivedBytes = Int64(data.count)
+            finished.totalBytes = Int64(data.count)
+            finished.status = .completed
+            finished.completedAt = Date()
+            upsertDownload(finished)
+        } catch {
+            var failed = initial
+            failed.status = .failed
+            failed.errorMessage = error.localizedDescription
+            failed.completedAt = Date()
+            upsertDownload(failed)
+            dockerError = error.localizedDescription
+        }
+    }
+
+    // MARK: - 本地下载管理
+
+    func resolveDownloadDirectory(for profileID: UUID?, subfolderName: String? = nil) -> URL {
+        let raw = settings.downloadDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = raw.isEmpty ? AppSettings.defaultDownloadDirectory() : (raw as NSString).expandingTildeInPath
+        var url = URL(fileURLWithPath: path, isDirectory: true)
+        let folder: String? = if let subfolderName, !subfolderName.isEmpty {
+            subfolderName
+        } else if settings.organizeDownloadsByInstance, let profileID, let name = profile(profileID)?.name {
+            name
+        } else {
+            nil
+        }
+        if let folder {
+            url = url.appendingPathComponent(DownloadPathHelper.sanitizedFolderComponent(folder), isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    func upsertDownload(_ item: DownloadItem) {
+        if let index = downloads.firstIndex(where: { $0.id == item.id }) {
+            downloads[index] = item
+        } else {
+            downloads.insert(item, at: 0)
+            if downloads.count > 100 {
+                downloads.removeLast(downloads.count - 100)
+            }
+        }
+    }
+
+    func attachCDPDownloadMonitor(for profileID: UUID, runtime: BrowserInstanceRuntime) async {
+        await closeCDPDownloadMonitor(for: profileID)
+        guard let wsString = runtime.versionInfo?.webSocketDebuggerUrl,
+              let wsURL = URL(string: wsString) else {
+            return
+        }
+        let dir = resolveDownloadDirectory(for: profileID)
+        let name = profile(profileID)?.name ?? "Chromium"
+        let monitor = CDPDownloadMonitor(
+            profileID: profileID,
+            profileName: name,
+            browserWSURL: wsURL,
+            downloadDirectory: dir,
+            onUpdate: { [weak self] item in
+                Task { @MainActor [weak self] in
+                    self?.upsertDownload(item)
+                }
+            }
+        )
+        cdpDownloadMonitors[profileID] = monitor
+        try? await monitor.start()
+    }
+
+    func closeCDPDownloadMonitor(for profileID: UUID) async {
+        guard let monitor = cdpDownloadMonitors.removeValue(forKey: profileID) else { return }
+        await monitor.close()
+    }
+
+    func closeAllCDPDownloadMonitors() async {
+        let monitors = Array(cdpDownloadMonitors.values)
+        cdpDownloadMonitors.removeAll()
+        for monitor in monitors {
+            await monitor.close()
+        }
+    }
+
+    func cancelDownload(_ item: DownloadItem) {
+        guard item.status == .inProgress else { return }
+        switch item.sourceKind {
+        case .embeddedWebKit:
+            embeddedBrowserManager.cancelDownload(id: item.id)
+        case .localChromium:
+            if let profileID = item.profileID, let monitor = cdpDownloadMonitors[profileID] {
+                Task { await monitor.cancelDownload(guid: item.id) }
+            }
+        case .dockerNode:
+            break
+        }
+    }
+
+    func revealDownload(_ item: DownloadItem) {
+        guard let path = item.destinationPath else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    func openDownload(_ item: DownloadItem) {
+        guard let path = item.destinationPath else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    func clearCompletedDownloads() {
+        downloads.removeAll { $0.status != .inProgress }
+    }
+
+    func openDownloadsFolder() {
+        let dir = resolveDownloadDirectory(for: nil)
+        NSWorkspace.shared.open(dir)
+    }
+
+    // MARK: - 虚拟机式挂起、恢复与退出保护
+
+    func suspend(_ id: UUID) async {
+        guard !busyIDs.contains(id), runtime(id).status == .running, let profile = profile(id) else { return }
+        busyIDs.insert(id)
+        suspendingIDs.insert(id)
+        defer {
+            busyIDs.remove(id)
+            suspendingIDs.remove(id)
+        }
+        guard let snapshot = await captureAndPersistInstanceSnapshot(for: profile, includeScreenshots: true, includeCookies: true, includeDetachedProcess: false) else {
+            return
+        }
+        let savedScreenshot = screenshots[id]
+        let savedScreenshotData = screenshotData[id]
+        if embeddedBrowserManager.hasSession(for: id) {
+            _ = embeddedBrowserManager.stop(profileID: id)
+        } else {
+            if activeStreamProfileID == id { await detachLiveStream() }
+            await closeCDPDownloadMonitor(for: id)
+            await processManager.stopInstance(profileID: id)
+        }
+        suspendedSnapshots[id] = snapshot
+        if let savedScreenshot { screenshots[id] = savedScreenshot }
+        if let savedScreenshotData { screenshotData[id] = savedScreenshotData }
+        let savedTargets = snapshot.tabs.map { CDPTarget(id: $0.id, type: "page", title: $0.title, url: $0.url, webSocketDebuggerUrl: nil) }
+        runtimes[id] = BrowserInstanceRuntime(
+            profileID: id,
+            status: .suspended,
+            enginePath: profile.enginePath ?? settings.defaultEnginePath,
+            targets: savedTargets,
+            activeTargetID: snapshot.activeTabID,
+            logs: runtimes[id]?.logs ?? []
+        )
+        await checkpointWorkspaceSession(includeScreenshots: false, includeCookies: false)
+    }
+
+    func suspendAll() async {
+        let runningIDs = profiles.filter { runtime($0.id).status == .running }.map(\.id)
+        for id in runningIDs {
+            await suspend(id)
+        }
+    }
+
+    func resumeAllSuspended() async {
+        let suspended = profiles.filter { runtime($0.id).status == .suspended }
+        for profile in suspended {
+            if let snapshot = suspendedSnapshots[profile.id] {
+                await resumeFromSnapshot(profile, snapshot: snapshot)
+            } else {
+                await start(profile)
+            }
+        }
+    }
+
+    func resumeFromSnapshot(_ profile: BrowserProfile, snapshot: SuspendedInstanceSnapshot) async {
+        guard !busyIDs.contains(profile.id) else { return }
+        guard let engine = engine(for: profile) else {
+            errorMessage = "找不到可用浏览器引擎，无法唤醒“\(profile.name)”。"
+            return
+        }
+        busyIDs.insert(profile.id)
+        defer { busyIDs.remove(profile.id) }
+        suspendedSnapshots.removeValue(forKey: profile.id)
+
+        if engine.isEmbedded {
+            if runtime(profile.id).status.isActive {
+                await closeCDPDownloadMonitor(for: profile.id)
+                await processManager.stopInstance(profileID: profile.id)
+            }
+            var states: [String: Data] = [:]
+            for tab in snapshot.tabs {
+                if let file = tab.interactionStateFile,
+                   let data = profileStore.loadSuspendedArtifact(profileID: profile.id, filename: file) {
+                    states[tab.id] = data
+                }
+            }
+            let cookies = profile.dataDirMode == .persistent
+                ? profileStore.loadSessionCookies(for: profile.id)
+                : []
+            let runtime = await embeddedBrowserManager.startRestored(
+                profile: profile,
+                snapshot: snapshot,
+                interactionStates: states,
+                sessionCookies: cookies
+            )
+            runtimes[profile.id] = runtime
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard !Task.isCancelled, let self, self.embeddedBrowserManager.hasSession(for: profile.id) else { return }
+                await self.capture(profile.id, reportErrors: false)
+            }
+            return
+        }
+
+        if embeddedBrowserManager.hasSession(for: profile.id) {
+            _ = embeddedBrowserManager.stop(profileID: profile.id)
+        }
+        do {
+            var launchProfile = profile
+            if let firstURL = snapshot.tabs.first?.url, !firstURL.isEmpty {
+                launchProfile.initialURL = firstURL
+            }
+            let result = try await processManager.startInstance(profile: launchProfile, engine: engine, settings: settings)
+            runtimes[profile.id] = result
+            await attachCDPDownloadMonitor(for: profile.id, runtime: result)
+            if let port = result.debugPort, snapshot.tabs.count > 1 {
+                for extraTab in snapshot.tabs.dropFirst() {
+                    if let targetURL = LaunchArgumentsBuilder.normalizedURLString(extraTab.url) {
+                        _ = try? await cdpClient.createTarget(port: port, url: targetURL)
+                    }
+                }
+                try? await refreshTargets(profile.id)
+                if let activeID = snapshot.activeTabID,
+                   let activeTab = snapshot.tabs.first(where: { $0.id == activeID }),
+                   let matched = pageTargets(profile.id).first(where: { $0.url == activeTab.url }) {
+                    try? await cdpClient.activateTarget(port: port, targetId: matched.id)
+                    await processManager.updateActiveTarget(profileID: profile.id, targetID: matched.id)
+                    runtimes[profile.id]?.activeTargetID = matched.id
+                }
+            }
+            await capture(profile.id, reportErrors: false)
+        } catch {
+            report(error)
+        }
+    }
+
+    func restoreWorkspaceSessionOnLaunch() async {
+        guard let workspace = try? profileStore.loadWorkspaceSession() else { return }
+        overviewLiveGrid = workspace.overviewLiveGrid
+        switch workspace.selectedWorkspaceKind {
+        case "docker":
+            selection = .docker
+        case "instance":
+            if let sid = workspace.selectedProfileID, profiles.contains(where: { $0.id == sid }) {
+                selection = .instance(sid)
+            } else {
+                selection = .overview
+            }
+        default:
+            selection = .overview
+        }
+        profileStore.pruneSuspendedArtifacts(keeping: Set(profiles.map(\.id)))
+
+        for item in workspace.instances where item.wasRunning {
+            guard let profile = profiles.first(where: { $0.id == item.profileID }) else { continue }
+            if let file = item.previewImageFile,
+               let previewData = profileStore.loadSuspendedArtifact(profileID: profile.id, filename: file),
+               let image = NSImage(data: previewData) {
+                screenshots[profile.id] = image
+                screenshotData[profile.id] = previewData
+            }
+            if !item.isEmbedded,
+               let pid = item.detachedPID,
+               let port = item.detachedDebugPort,
+               let enginePath = item.detachedEnginePath,
+               let dataDir = item.detachedDataDir {
+                if let reattached = try? await processManager.reattachInstance(profile: profile, pid: pid, port: port, enginePath: enginePath, dataDir: dataDir) {
+                    runtimes[profile.id] = reattached
+                    await attachCDPDownloadMonitor(for: profile.id, runtime: reattached)
+                    await capture(profile.id, reportErrors: false)
+                    continue
+                }
+            }
+            if settings.lazyWakeSuspendedOnLaunch {
+                suspendedSnapshots[profile.id] = item
+                let savedTargets = item.tabs.map { CDPTarget(id: $0.id, type: "page", title: $0.title, url: $0.url, webSocketDebuggerUrl: nil) }
+                runtimes[profile.id] = BrowserInstanceRuntime(
+                    profileID: profile.id,
+                    status: .suspended,
+                    enginePath: profile.enginePath ?? settings.defaultEnginePath,
+                    targets: savedTargets,
+                    activeTargetID: item.activeTabID
+                )
+            } else {
+                await resumeFromSnapshot(profile, snapshot: item)
+            }
+        }
+    }
+
+    func checkpointWorkspaceSession(includeScreenshots: Bool, includeCookies: Bool, includeDetachedProcess: Bool = false) async {
+        var instances: [SuspendedInstanceSnapshot] = []
+        for profile in profiles {
+            if let snapshot = await captureAndPersistInstanceSnapshot(
+                for: profile,
+                includeScreenshots: includeScreenshots,
+                includeCookies: includeCookies,
+                includeDetachedProcess: includeDetachedProcess
+            ) {
+                instances.append(snapshot)
+            }
+        }
+        let kind: String
+        let selectedPID: UUID?
+        switch selection {
+        case .docker:
+            kind = "docker"
+            selectedPID = nil
+        case .instance(let id):
+            kind = "instance"
+            selectedPID = id
+        case .overview, nil:
+            kind = "overview"
+            selectedPID = nil
+        }
+        let workspace = WorkspaceSessionSnapshot(
+            selectedWorkspaceKind: kind,
+            selectedProfileID: selectedPID,
+            overviewLiveGrid: overviewLiveGrid,
+            instances: instances,
+            savedAt: Date()
+        )
+        try? profileStore.saveWorkspaceSession(workspace)
+    }
+
+    private func captureAndPersistInstanceSnapshot(
+        for profile: BrowserProfile,
+        includeScreenshots: Bool,
+        includeCookies: Bool,
+        includeDetachedProcess: Bool
+    ) async -> SuspendedInstanceSnapshot? {
+        let id = profile.id
+        if embeddedBrowserManager.hasSession(for: id) {
+            guard let capture = await embeddedBrowserManager.captureState(for: id, includePreview: includeScreenshots, includeCookies: includeCookies) else {
+                return nil
+            }
+            for (tabID, stateData) in capture.interactionStates {
+                try? profileStore.saveSuspendedArtifact(stateData, profileID: id, filename: "tab-\(tabID).state")
+            }
+            if includeCookies && profile.dataDirMode == .persistent {
+                try? profileStore.saveSessionCookies(capture.sessionCookies, for: id)
+            }
+            var previewFile: String?
+            if let png = capture.previewPNG ?? screenshotData[id] {
+                try? profileStore.saveSuspendedArtifact(png, profileID: id, filename: "preview.png")
+                if let img = NSImage(data: png) {
+                    screenshots[id] = img
+                    screenshotData[id] = png
+                }
+                previewFile = "preview.png"
+            }
+            return SuspendedInstanceSnapshot(
+                profileID: id,
+                wasRunning: true,
+                isEmbedded: true,
+                tabs: capture.tabs,
+                activeTabID: capture.activeTabID,
+                previewImageFile: previewFile,
+                suspendedAt: Date()
+            )
+        }
+
+        let rt = runtime(id)
+        if rt.status == .running {
+            let pages = rt.targets.filter { $0.type == "page" }.map {
+                SavedTabSnapshot(id: $0.id, title: $0.title, url: $0.url, interactionStateFile: nil)
+            }
+            var previewFile: String?
+            if includeScreenshots {
+                if screenshotData[id] == nil {
+                    await capture(id, reportErrors: false)
+                }
+                if let png = screenshotData[id] {
+                    try? profileStore.saveSuspendedArtifact(png, profileID: id, filename: "preview.png")
+                    previewFile = "preview.png"
+                }
+            } else if screenshotData[id] != nil {
+                previewFile = "preview.png"
+            }
+            let keepAlive = includeDetachedProcess && settings.keepChromiumRunningOnQuit
+            return SuspendedInstanceSnapshot(
+                profileID: id,
+                wasRunning: true,
+                isEmbedded: false,
+                tabs: pages,
+                activeTabID: rt.activeTargetID,
+                previewImageFile: previewFile,
+                suspendedAt: Date(),
+                detachedPID: keepAlive ? rt.pid : nil,
+                detachedDebugPort: keepAlive ? rt.debugPort : nil,
+                detachedEnginePath: keepAlive ? rt.enginePath : nil,
+                detachedDataDir: keepAlive ? rt.effectiveDataDir : nil
+            )
+        }
+
+        if rt.status == .suspended, let existing = suspendedSnapshots[id] {
+            return existing
+        }
+        return nil
+    }
+
+    func prepareForTermination() async {
+        guard !isTerminating else { return }
+        isTerminating = true
+        pollingTask?.cancel()
+        pollingTask = nil
+        await checkpointWorkspaceSession(
+            includeScreenshots: true,
+            includeCookies: true,
+            includeDetachedProcess: settings.keepChromiumRunningOnQuit
+        )
+        await detachLiveStream()
+        await closeAllCDPDownloadMonitors()
+        if settings.keepChromiumRunningOnQuit {
+            await processManager.detachAllWithoutTerminating()
+        } else {
+            await processManager.stopAll()
+        }
+        embeddedBrowserManager.stopAll()
     }
 }

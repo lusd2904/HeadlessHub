@@ -4,6 +4,8 @@ import HeadlessHubCore
 @MainActor
 struct ContentView: View {
     @Bindable var viewModel: AppViewModel
+    let appDelegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
     var body: some View {
         NavigationSplitView {
             SidebarView(viewModel: viewModel)
@@ -32,9 +34,27 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    viewModel.showsDownloadsPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: viewModel.activeDownloadCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
+                            .foregroundStyle(viewModel.activeDownloadCount > 0 ? Color.blue : Color.primary)
+                        if viewModel.activeDownloadCount > 0 {
+                            Text("\(viewModel.activeDownloadCount)")
+                                .font(.caption2.monospacedDigit())
+                        }
+                    }
+                }
+                .help("查看本地下载列表 (⌥⌘L)")
+                .popover(isPresented: $viewModel.showsDownloadsPopover) {
+                    DownloadsPopoverView(viewModel: viewModel)
+                }
                 if viewModel.selection != .docker {
                 Button { Task { await viewModel.startAll() } } label: { Label("全部启动", systemImage: "play.circle") }
-                    .help("启动全部已停止的实例").disabled(viewModel.profiles.isEmpty)
+                    .help("启动或唤醒全部实例").disabled(viewModel.profiles.isEmpty)
+                Button { Task { await viewModel.suspendAll() } } label: { Label("全部挂起", systemImage: "pause.circle") }
+                    .help("保存标签页与登录态并释放内存").disabled(viewModel.runningCount == 0)
                 Button { Task { await viewModel.stopAll() } } label: { Label("全部停止", systemImage: "stop.circle") }
                     .disabled(!viewModel.runtimes.values.contains { $0.status.canStop })
                 Divider()
@@ -44,6 +64,9 @@ struct ContentView: View {
                     .disabled(viewModel.isDetectingEngines)
                 }
             }
+        }
+        .onAppear {
+            appDelegate.openMainWindowAction = { openWindow(id: "main") }
         }
         .task { await viewModel.initialize() }
         .sheet(item: $viewModel.editorProfile) { profile in ProfileEditorSheet(viewModel: viewModel, profile: profile) }
