@@ -1,0 +1,18 @@
+# SwiftPM / Xcode
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+.validation/
+
+# 打包产物
+dist/
+
+# Docker 运行时持久化数据
+docker-data/
+
+# macOS & 环境文件
+.DS_Store
+.env
+.env.*

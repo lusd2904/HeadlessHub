@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HeadlessHub · Docker Node</title>
+<style>
+:root{color-scheme:dark;--bg:#0b101a;--panel:#121a28;--line:#253146;--muted:#94a3b8;--text:#e6edf7;--accent:#66dbca;--danger:#ff8897}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select,textarea{font:inherit}button{border:1px solid var(--line);border-radius:9px;padding:8px 12px;background:#1a2639;color:var(--text);cursor:pointer}button:hover{border-color:var(--accent)}button:disabled{opacity:.45;cursor:wait}.primary{background:var(--accent);border-color:var(--accent);color:#092a29;font-weight:650}.danger{color:var(--danger)}input,select,textarea{background:#0b1321;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 11px;min-width:0}input:focus,textarea:focus{outline:1px solid var(--accent)}header{min-height:83px;padding:17px 26px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:18px;flex-wrap:wrap}.brand{font-size:23px;font-weight:750;letter-spacing:-.7px}.brand span{color:var(--accent)}.subtitle{color:var(--muted);font-size:12px}.health{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:12px}.count{border:1px solid var(--line);border-radius:20px;padding:5px 11px;color:var(--accent)}.spacer{flex:1}.row{display:flex;align-items:center;gap:8px}.wrap{flex-wrap:wrap}.layout{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:calc(100vh - 83px)}aside{padding:20px 14px;border-right:1px solid var(--line)}.side-title{display:flex;justify-content:space-between;align-items:center;padding:0 4px 15px;font-weight:650}.search{width:100%;margin-bottom:14px}.instance{padding:13px 11px;border:1px solid transparent;border-radius:11px;margin:6px 0;cursor:pointer}.instance:hover{background:#172235}.instance.active{border-color:#3a817d;background:#142a31}.instance-name{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta{font-size:12px;color:var(--muted);margin:5px 0 9px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#64748b;margin-right:7px}.dot.running{background:var(--accent);box-shadow:0 0 9px #66dbca60}.dot.error{background:var(--danger)}.dot.starting,.dot.stopping{background:#f4c572}.instance button{padding:4px 9px;font-size:12px}.main{padding:24px 28px;min-width:0}.view-tabs{display:flex;align-items:center;gap:9px;margin-bottom:22px}.view-tabs button[aria-selected=true]{background:#233c45;border-color:var(--accent);color:var(--accent)}.section-title{font-size:22px;font-weight:700;margin:0 0 5px}.muted{color:var(--muted)}.small{font-size:12px}.wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:17px;margin-top:20px}.card{border:1px solid var(--line);border-radius:13px;background:var(--panel);overflow:hidden}.card-top{padding:12px 14px;display:flex;align-items:center;gap:8px}.card-top strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.card-screen{position:relative;aspect-ratio:16/10;background:#070c14;display:flex;align-items:center;justify-content:center;color:var(--muted);cursor:pointer}.card-screen img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}.card-screen img:not([src]){display:none}.card-bottom{padding:10px 14px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between}.empty{padding:70px 15px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px;margin-top:20px}.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}.toolbar input{flex:1;min-width:180px}.workspace-screen{background:#060a12;border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;justify-content:center;align-items:center;min-height:220px;position:relative;overflow:auto}.workspace-screen img{max-width:100%;max-height:68vh;object-fit:contain;cursor:crosshair;display:block}.workspace-screen img:not([src]){display:none}.workspace-screen .hint{color:var(--muted);padding:80px 20px}.work-meta{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}.work-meta select{max-width:340px}.panels{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:17px;min-width:0}.panel h3{font-size:14px;margin:0 0 12px}.panel textarea{width:100%;height:108px;resize:vertical;font-family:ui-monospace,SFMono-Regular,monospace}.output{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.65 ui-monospace,SFMono-Regular,monospace;max-height:250px;overflow:auto;background:#0a111d;border-radius:7px;padding:11px;color:#b8e6db;min-height:68px}.logs{height:285px;max-height:285px;color:#b6c4d6}.connection{margin-top:16px;border:1px solid var(--line);border-radius:12px;padding:16px}.connection code{color:var(--accent);overflow-wrap:anywhere}label{display:flex;align-items:center;gap:7px}label input[type=checkbox]{accent-color:var(--accent)}dialog{width:min(550px,94vw);border:1px solid #38516b;border-radius:17px;background:var(--panel);color:var(--text);padding:25px}dialog::backdrop{background:#030710bd;backdrop-filter:blur(4px)}dialog h2{margin:0 0 20px;font-size:21px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.field{display:flex;flex-direction:column;gap:6px}.field.full{grid-column:1/-1}.field label{color:var(--muted);font-size:12px}.dialog-footer{display:flex;justify-content:flex-end;gap:9px;margin-top:23px}#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#24433f;border:1px solid #4c9a8e;border-radius:10px;padding:12px 20px;z-index:5;max-width:90vw;box-shadow:0 10px 40px #0006}#toast.error{background:#462c36;border-color:#ae586e}#toast[hidden],[hidden]{display:none!important}.error-text{color:var(--danger)}@media(max-width:1050px){header{padding:14px}.layout{grid-template-columns:230px minmax(0,1fr)}.main{padding:20px 16px}.panels{grid-template-columns:1fr}.health{max-width:230px}}@media(max-width:700px){.layout{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line)}#instances{display:flex;gap:8px;overflow:auto;max-height:180px}.instance{min-width:200px;max-width:240px}.wall{grid-template-columns:1fr}.main{padding:20px 14px}header .spacer{display:none}.form-grid{grid-template-columns:1fr}.field.full{grid-column:auto}.view-tabs{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<header><div><div class="brand">Headless<span>Hub</span></div><div class="subtitle">DOCKER NODE / 浏览器控制中心</div></div><div class="health"><span id="health-dot" class="dot"></span><span id="health">正在连接容器…</span></div><span id="running-count" class="count">0 个运行中</span><div class="spacer"></div><button id="start-all">全部启动</button><button id="stop-all">全部停止</button><button id="new-one">＋ 新建实例</button><button class="primary" id="new-batch">批量多开</button></header>
+<div class="layout"><aside><div class="side-title"><span>浏览器实例</span><span id="total" class="muted small">0</span></div><input id="search" class="search" placeholder="搜索名称、分组、端口" aria-label="搜索实例"><div id="instances"></div></aside>
+<main class="main"><div class="view-tabs"><button data-view="wall" aria-selected="true">▦ 多开监控墙</button><button data-view="workbench" aria-selected="false">◫ 单实例工作台</button><div class="spacer"></div><label class="small muted"><input id="auto-refresh" type="checkbox" checked>自动刷新 · 3 秒</label><button id="refresh">立即刷新</button></div>
+<section id="wall-view"><h1 class="section-title">所有浏览器，一览即见</h1><div class="muted small">独立用户数据 · 点击画面进入工作台 · 每个实例拥有独立 CDP 端口</div><div id="wall" class="wall"></div><div id="wall-empty" class="empty" hidden>还没有浏览器实例。点击「新建实例」或「批量多开」开始。</div></section>
+<section id="workbench-view" hidden><div id="work-empty" class="empty">从左侧选择一个实例，打开浏览器工作台。</div><div id="work-content" hidden><div class="row wrap"><h1 class="section-title" id="work-name"></h1><span id="work-status" class="count"></span><div class="spacer"></div><button id="work-start">启动</button><button id="work-stop">停止</button><button id="work-restart">重启</button></div><div id="work-error" class="small error-text"></div><form id="navigate-form" class="toolbar"><input id="address" placeholder="https://example.com" aria-label="导航网址"><button class="primary">前往</button><button type="button" id="reload">重新加载</button></form><div class="workspace-screen"><span id="screen-hint" class="hint">启动实例后显示实时截图</span><img id="screen" alt="当前浏览器页面；点击画面可操作页面"></div><div class="work-meta"><select id="target" aria-label="页面标签"></select><span id="screenshot-time" class="small muted"></span><div class="spacer"></div><span id="viewport-label" class="small muted"></span></div><form id="type-form" class="toolbar"><input id="type-text" placeholder="先点击页面输入框，再输入文本" aria-label="输入到浏览器的文本"><label class="small muted"><input id="press-enter" type="checkbox">回车</label><button>发送文本</button></form><div class="panels"><div class="panel"><h3>JavaScript 控制台</h3><textarea id="expression" spellcheck="false" aria-label="JavaScript 表达式">document.title</textarea><div class="row" style="margin:9px 0"><button id="evaluate" class="primary">运行 JavaScript</button><span class="muted small">支持 Promise 与返回值</span></div><pre id="eval-output" class="output">等待执行…</pre></div><div class="panel"><div class="row"><h3>实例日志</h3><div class="spacer"></div><span id="log-count" class="muted small"></span></div><pre id="logs" class="output logs">暂无日志</pre></div></div><div class="connection"><div class="row wrap"><strong>CDP 外部接入</strong><code id="cdp-url">实例启动后可复制连接地址</code><div class="spacer"></div><button id="copy-url">复制地址</button><button id="copy-code">复制 Playwright 代码</button></div><p class="small muted" style="margin-bottom:0">宿主机通过 127.0.0.1 连接独立端口，配置与页面数据保存在 docker-data。</p></div></div></section>
+</main></div>
+<dialog id="create-dialog"><form id="create-form"><h2 id="create-title">批量创建浏览器</h2><div class="form-grid"><div class="field full"><label for="name">名称 / 名称前缀</label><input id="name" value="浏览器" required maxlength="180"></div><div class="field batch-field"><label for="count">创建数量（1–19）</label><input id="count" type="number" value="3" min="1" max="19" required></div><div class="field batch-field"><label for="start-index">起始编号</label><input id="start-index" type="number" value="1" min="0" required></div><div class="field full"><label for="group">分组</label><input id="group" placeholder="例如：采集任务" maxlength="200"></div><div class="field full"><label for="initial-url">初始网址</label><input id="initial-url" value="https://example.com" required></div><div class="field"><label for="width">视口宽度</label><input id="width" type="number" value="1440" min="200" max="7680" required></div><div class="field"><label for="height">视口高度</label><input id="height" type="number" value="900" min="200" max="7680" required></div><label class="full"><input id="start-immediately" type="checkbox" checked>创建后立即启动</label></div><div class="dialog-footer"><button type="button" id="cancel-create">取消</button><button id="submit-create" class="primary">创建实例</button></div></form></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let instances = [], selectedId = null, currentView = 'wall', batchMode = true, refreshing = false, screenshotBusy = false, toastTimer, wallKey = '', listKey = '', targetKey = '', lastSelection = null;
+const objectURLs = new Map();
+const statuses = { running: '运行中', stopped: '已停止', starting: '启动中', stopping: '停止中', error: '异常' };
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const current = () => instances.find(i => i.id === selectedId);
+function toast(message, error = false) { clearTimeout(toastTimer); $('toast').textContent = message; $('toast').classList.toggle('error', error); $('toast').hidden = false; toastTimer = setTimeout(() => $('toast').hidden = true, 6000); }
+async function api(path, options = {}) {
+  const res = await fetch('/api' + path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers }, signal: AbortSignal.timeout(25000) });
+  const payload = await res.json();
+  if (!res.ok) throw new Error(payload.error || '请求失败（' + res.status + '）');
+  return payload;
+}
+const post = (path, body = {}) => api(path, { method: 'POST', body: JSON.stringify(body) });
+async function run(button, action) {
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  try { await action(); } catch (error) { toast(error.message, true); }
+  finally { if (button) button.disabled = false; }
+}
+function setView(view) {
+  currentView = view;
+  $('wall-view').hidden = view !== 'wall'; $('workbench-view').hidden = view !== 'workbench';
+  document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.view === view)));
+  updateWorkbench(); refreshScreens();
+}
+function select(id) { selectedId = id; renderList(); setView('workbench'); loadLogs(); }
+function filtered() {
+  const term = $('search').value.trim().toLowerCase();
+  return instances.filter(i => (i.name + ' ' + i.group + ' ' + (i.debugPort || '')).toLowerCase().includes(term));
+}
+function renderList() {
+  const shown = filtered(), key = JSON.stringify([selectedId, shown.map(i => [i.id,i.name,i.group,i.status,i.debugPort])]);
+  if (key === listKey) return; listKey = key;
+  $('instances').innerHTML = shown.map(i => '<div class="instance ' + (i.id === selectedId ? 'active' : '') + '" data-id="' + esc(i.id) + '"><div class="instance-name"><span class="dot ' + esc(i.status) + '"></span>' + esc(i.name) + '</div><div class="meta">' + esc(i.group || '未分组') + ' · ' + esc(i.debugPort ? ':' + i.debugPort : statuses[i.status] || i.status) + '</div><div class="row"><button data-action="' + (i.status === 'running' ? 'stop' : 'start') + '">' + (i.status === 'running' ? '停止' : '启动') + '</button><div class="spacer"></div><button class="danger" data-action="delete">删除</button></div></div>').join('') || '<div class="muted small">没有匹配的实例</div>';
+}
+function releaseImage(key) { const previous = objectURLs.get(key); if (previous) URL.revokeObjectURL(previous); objectURLs.delete(key); }
+function renderWall() {
+  const shown = filtered(), key = JSON.stringify(shown.map(i => [i.id,i.name,i.status,i.debugPort,i.group]));
+  $('wall-empty').hidden = shown.length > 0;
+  if (wallKey === key) return; wallKey = key;
+  for (const key of [...objectURLs.keys()]) if (key.startsWith('wall-')) releaseImage(key);
+  $('wall').innerHTML = shown.map(i => '<article class="card" data-id="' + esc(i.id) + '"><div class="card-top"><span class="dot ' + esc(i.status) + '"></span><strong>' + esc(i.name) + '</strong><span class="small muted">' + esc(statuses[i.status] || i.status) + '</span></div><div class="card-screen"><span>' + (i.status === 'running' ? '正在获取截图…' : '实例未运行') + '</span><img id="wall-' + esc(i.id) + '" alt="' + esc(i.name) + ' 的页面截图"></div><div class="card-bottom"><span>' + esc(i.group || '未分组') + '</span><span>' + esc(i.debugPort ? ':' + i.debugPort : '等待启动') + ' ↗</span></div></article>').join('');
+}
+function updateWorkbench() {
+  const i = current(); $('work-empty').hidden = Boolean(i); $('work-content').hidden = !i;
+  if (!i) { releaseImage('screen'); $('screen').removeAttribute('src'); return; }
+  if (lastSelection !== i.id) {
+    lastSelection = i.id; targetKey = ''; releaseImage('screen'); $('screen').removeAttribute('src'); $('screen-hint').hidden = false;
+    $('address').value = i.targets.find(t => t.type === 'page')?.url || i.initialURL;
+    $('eval-output').textContent = '等待执行…'; $('logs').textContent = '正在读取日志…'; $('screenshot-time').textContent = '';
+  }
+  $('work-name').textContent = i.name; $('work-status').textContent = statuses[i.status] || i.status;
+  $('work-error').textContent = i.lastError || ''; $('cdp-url').textContent = i.cdpHttpUrl || '实例启动后可复制连接地址';
+  $('viewport-label').textContent = i.viewport.width + ' × ' + i.viewport.height + ' · 点击画面操作';
+  if (i.status !== 'running') { releaseImage('screen'); $('screen').removeAttribute('src'); $('screen-hint').hidden = false; $('screen-hint').textContent = i.status === 'starting' ? 'Chromium 正在启动…' : '启动实例后显示实时截图'; }
+  const pages = i.targets.filter(t => t.type === 'page'), newKey = JSON.stringify(pages.map(t => [t.id,t.title,t.url]));
+  if (newKey !== targetKey) {
+    const previous = $('target').value; targetKey = newKey;
+    $('target').innerHTML = pages.map(t => '<option value="' + esc(t.id) + '">' + esc((t.title || t.url || '空白页').slice(0, 85)) + '</option>').join('');
+    if (pages.some(t => t.id === previous)) $('target').value = previous;
+  }
+}
+async function refresh() {
+  if (refreshing) return; refreshing = true;
+  try {
+    const [health, payload] = await Promise.all([api('/health'), api('/instances')]);
+    instances = payload.instances;
+    if (selectedId && !instances.some(i => i.id === selectedId)) selectedId = null;
+    if (!selectedId && instances.length) selectedId = instances[0].id;
+    $('health').textContent = '容器在线 · ' + (health.chromiumVersion || '未找到 Chromium');
+    $('health-dot').className = 'dot ' + (health.chromiumPath ? 'running' : 'error');
+    $('running-count').textContent = health.runningCount + ' / ' + health.totalCount + ' 运行中'; $('total').textContent = health.totalCount;
+    renderList(); renderWall(); updateWorkbench();
+  } catch (error) { $('health').textContent = '连接异常：' + error.message; $('health-dot').className = 'dot error'; }
+  finally { refreshing = false; }
+}
+async function screenshot(i, imageId, targetId) {
+  const element = $(imageId); if (!element) return;
+  try {
+    const res = await fetch('/api/instances/' + encodeURIComponent(i.id) + '/screenshot' + (targetId ? '?targetId=' + encodeURIComponent(targetId) : ''), { signal: AbortSignal.timeout(20000) });
+    if (!res.ok) { const error = await res.json(); throw new Error(error.error || '截图失败'); }
+    const blob = await res.blob();
+    if ($(imageId) !== element || (imageId === 'screen' && (selectedId !== i.id || $('target').value !== targetId))) return;
+    if (instances.find(item => item.id === i.id)?.status !== 'running') return;
+    const objectURL = URL.createObjectURL(blob); releaseImage(imageId); objectURLs.set(imageId, objectURL); element.src = objectURL;
+    if (imageId === 'screen') { $('screen-hint').hidden = true; $('screenshot-time').textContent = '截图于 ' + new Date().toLocaleTimeString('zh-CN'); }
+  } catch (error) { if (imageId === 'screen' && selectedId === i.id) $('screenshot-time').textContent = error.message; }
+}
+async function refreshScreens() {
+  if (screenshotBusy) return; screenshotBusy = true;
+  try {
+    if (currentView === 'workbench') { const i = current(); if (i?.status === 'running') await screenshot(i, 'screen', $('target').value); }
+    else {
+      const queue = filtered().filter(i => i.status === 'running');
+      await Promise.all(Array.from({length: Math.min(3,queue.length)}, async () => { while (queue.length) { const i = queue.shift(); await screenshot(i, 'wall-' + i.id); } }));
+    }
+  } finally { screenshotBusy = false; }
+}
+async function loadLogs() {
+  const id = selectedId; if (!id || currentView !== 'workbench') return;
+  try {
+    const {logs} = await api('/instances/' + encodeURIComponent(id) + '/logs');
+    if (id !== selectedId) return;
+    const box = $('logs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 35;
+    box.textContent = logs.map(line => new Date(line.timestamp).toLocaleTimeString('zh-CN') + ' [' + line.stream + '] ' + line.message).join('\n') || '暂无日志';
+    $('log-count').textContent = logs.length + ' / 500'; if (atEnd) box.scrollTop = box.scrollHeight;
+  } catch (error) { if (id === selectedId) $('logs').textContent = error.message; }
+}
+async function instanceAction(id, action) {
+  if (action === 'delete') {
+    const item = instances.find(i => i.id === id);
+    if (!confirm('删除「' + (item?.name || '实例') + '」的配置？浏览器将停止，持久化页面数据仍保留。')) return;
+    await api('/instances/' + encodeURIComponent(id), {method:'DELETE'});
+  } else await post('/instances/' + encodeURIComponent(id) + '/' + action);
+  await refresh(); await refreshScreens(); await loadLogs();
+}
+$('instances').addEventListener('click', event => {
+  const row = event.target.closest('[data-id]'); if (!row) return;
+  const button = event.target.closest('[data-action]');
+  if (button) run(button, () => instanceAction(row.dataset.id, button.dataset.action)); else select(row.dataset.id);
+});
+$('wall').addEventListener('click', event => { const card = event.target.closest('[data-id]'); if (card) select(card.dataset.id); });
+document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => setView(button.dataset.view)));
+$('search').addEventListener('input', () => { renderList(); renderWall(); refreshScreens(); });
+$('refresh').onclick = () => run($('refresh'), async () => { await refresh(); await refreshScreens(); await loadLogs(); });
+for (const action of ['start','stop']) $(action + '-all').onclick = () => run($(action + '-all'), async () => {
+  const result = await post('/instances/' + action + '-all');
+  const errors = result.instances.filter(i => i.status === 'error');
+  toast(errors.length ? errors.length + ' 个实例启动失败，请查看实例日志' : '已完成全部' + (action === 'start' ? '启动' : '停止'), errors.length > 0);
+  await refresh(); await refreshScreens();
+});
+for (const action of ['start','stop','restart']) $('work-' + action).onclick = () => run($('work-' + action), () => current() ? instanceAction(selectedId, action) : undefined);
+function openCreate(batch) {
+  batchMode = batch; $('create-title').textContent = batch ? '批量创建浏览器' : '新建浏览器实例';
+  document.querySelectorAll('.batch-field').forEach(field => field.hidden = !batch);
+  $('create-dialog').showModal();
+}
+$('new-one').onclick = () => openCreate(false); $('new-batch').onclick = () => openCreate(true); $('cancel-create').onclick = () => $('create-dialog').close();
+$('create-form').onsubmit = event => {
+  event.preventDefault();
+  run($('submit-create'), async () => {
+    const body = { group: $('group').value, initialURL: $('initial-url').value, viewport: {width: Number($('width').value),height: Number($('height').value)}, startImmediately: $('start-immediately').checked };
+    let result;
+    if (batchMode) result = await post('/instances/batch', {...body,namePrefix:$('name').value,startIndex:Number($('start-index').value),count:Number($('count').value)});
+    else result = await post('/instances', {...body,name:$('name').value});
+    $('create-dialog').close(); await refresh();
+    if (result.instance) select(result.instance.id); else { setView('wall'); const errors = result.instances.filter(i => i.status === 'error'); if (errors.length) toast(errors.length + ' 个实例启动失败，请查看日志',true); }
+    await refreshScreens();
+  });
+};
+function targetBody(body = {}) { return {...body, targetId:$('target').value || undefined}; }
+async function pageAction(action, body) {
+  const i = current(); if (!i) throw new Error('请先选择实例');
+  return post('/instances/' + encodeURIComponent(i.id) + '/' + action, targetBody(body));
+}
+$('navigate-form').onsubmit = event => { event.preventDefault(); run(event.submitter, async () => { await pageAction('navigate',{url:$('address').value}); await refresh(); setTimeout(refreshScreens,500); }); };
+$('reload').onclick = () => run($('reload'), async () => { await pageAction('reload'); setTimeout(refreshScreens,500); });
+$('target').onchange = () => { const page = current()?.targets.find(t => t.id === $('target').value); if (page) $('address').value = page.url; releaseImage('screen'); $('screen').removeAttribute('src'); $('screen-hint').hidden=false; refreshScreens(); };
+$('screen').onclick = event => run(null, async () => {
+  const image = $('screen'), bounds = image.getBoundingClientRect();
+  if (!image.naturalWidth || !bounds.width || !current()) return;
+  const scale = Math.min(bounds.width / image.naturalWidth, bounds.height / image.naturalHeight);
+  const x = (event.clientX - bounds.left - (bounds.width - image.naturalWidth * scale) / 2) / scale;
+  const y = (event.clientY - bounds.top - (bounds.height - image.naturalHeight * scale) / 2) / scale;
+  if (x < 0 || y < 0 || x > image.naturalWidth || y > image.naturalHeight) return;
+  await pageAction('click', {x,y}); setTimeout(refreshScreens,250);
+});
+$('type-form').onsubmit = event => { event.preventDefault(); run(event.submitter, async () => { await pageAction('type',{text:$('type-text').value,pressEnter:$('press-enter').checked}); $('type-text').value=''; setTimeout(refreshScreens,250); }); };
+$('evaluate').onclick = () => run($('evaluate'), async () => {
+  const result = await pageAction('eval',{expression:$('expression').value});
+  $('eval-output').textContent = result.exceptionText || result.valueJSON || result.description || result.type || 'undefined';
+  $('eval-output').classList.toggle('error-text', result.isError); await refreshScreens();
+});
+async function copy(text) { await navigator.clipboard.writeText(text); toast('已复制到剪贴板'); }
+$('copy-url').onclick = () => run($('copy-url'), async () => { if (!current()?.cdpHttpUrl) throw new Error('请先启动实例'); await copy(current().cdpHttpUrl); });
+$('copy-code').onclick = () => run($('copy-code'), async () => {
+  const url = current()?.cdpHttpUrl; if (!url) throw new Error('请先启动实例');
+  await copy('import { chromium } from "playwright";\n\nconst browser = await chromium.connectOverCDP(' + JSON.stringify(url) + ');\nconst context = browser.contexts()[0];\nconst page = context.pages()[0] ?? await context.newPage();\nconsole.log(await page.title());\nawait page.screenshot({ path: "screenshot.png" });\nawait browser.close();');
+});
+$('auto-refresh').onchange = () => { if ($('auto-refresh').checked) { refresh(); refreshScreens(); loadLogs(); } };
+window.addEventListener('beforeunload', () => { for (const key of objectURLs.keys()) releaseImage(key); });
+(async () => { await refresh(); await refreshScreens(); await loadLogs(); })();
+setInterval(async () => { if (document.hidden) return; await refresh(); if ($('auto-refresh').checked) { await refreshScreens(); await loadLogs(); } }, 3000);
+</script>
+</body>
+</html>

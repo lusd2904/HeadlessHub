@@ -1,0 +1,20 @@
+services:
+  headlesshub:
+    container_name: headlesshub
+    build: ./docker
+    init: true
+    shm_size: "1gb"
+    restart: unless-stopped
+    # environment:
+    #   API_TOKEN: "change-me-strong-token" # 可选：取消注释设置访问口令，保护控制 API 与 CDP 代理
+    ports:
+      - "127.0.0.1:18787:18787"
+      - "127.0.0.1:19222-19240:19222-19240"
+    volumes:
+      - ./docker-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18787/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3

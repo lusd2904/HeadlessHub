@@ -1,0 +1,285 @@
+import Foundation
+import Darwin
+import HeadlessHubCore
+
+private struct TestFailure: Error, CustomStringConvertible {
+    let message: String
+    var description: String { message }
+}
+
+struct HeadlessHubSelfTest {
+    static func run() async {
+        let tests: [(String, () async throws -> Void)] = [
+            ("引擎探测", testEngineDetection),
+            ("端口分配与冲突规避", testPortAllocation),
+            ("配置存储往返一致性", testProfileStoreRoundTrip),
+            ("启动参数构造", testLaunchArgumentsBuilder),
+            ("真实多无头浏览器并发端到端", testMultiHeadlessE2E)
+        ]
+        var passed = 0
+        print("HeadlessHub 自测开始（共 \(tests.count) 组）")
+        for (index, test) in tests.enumerated() {
+            do {
+                try await test.1()
+                passed += 1
+                print("✅ 测试 \(index + 1)：\(test.0) 通过")
+            } catch {
+                print("❌ 测试 \(index + 1)：\(test.0) 失败：\(error)")
+                print("自测结束：通过 \(passed)/\(tests.count)，进程将以非 0 状态退出。")
+                exit(1)
+            }
+        }
+        print("🎉 自测全部通过：\(passed)/\(tests.count)")
+    }
+
+    private static func check(_ condition: Bool, _ message: String) throws {
+        guard condition else { throw TestFailure(message: message) }
+    }
+
+    private static func testEngineDetection() async throws {
+        let detector = EngineDetector()
+        let engines = await detector.detectEngines(customPaths: [])
+        try check(engines.contains(where: { $0.isAvailable }), "未探测到任何可用浏览器引擎")
+        try check(engines.first?.kind == .embeddedWebKit, "默认第一引擎应为内置原生 WebKit 引擎")
+        try check(engines.first?.executablePath == BrowserEngine.embeddedWebKitPath, "内置引擎路径不正确")
+        try check(engines.first?.isAvailable == true && engines.first?.isEmbedded == true, "内置引擎状态标记不正确")
+        let inspected = await detector.inspectEngine(at: BrowserEngine.embeddedWebKitPath)
+        try check(inspected?.kind == .embeddedWebKit, "inspectEngine 未正确识别内置 WebKit 路径")
+        for engine in engines {
+            if engine.name.localizedCaseInsensitiveContains("chrome-headless-shell") || engine.kind == .chromeHeadlessShell {
+                try check(engine.isHeadlessOnly, "chrome-headless-shell 必须标记为无头专用")
+                try check(engine.kind == .chromeHeadlessShell, "chrome-headless-shell 引擎类型不正确")
+            }
+            if engine.name == "Google Chrome" || engine.name == "Google Chrome for Testing" || engine.kind == .googleChrome || engine.kind == .chromeForTesting {
+                try check(!engine.isHeadlessOnly, "图形版 Chrome 不应标记为无头专用")
+            }
+        }
+    }
+
+    private static func testPortAllocation() async throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        try check(fd >= 0, "无法创建临时监听 socket")
+        defer { close(fd) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        var bindResult: Int32 = -1
+        for _ in 0..<32 {
+            address.sin_port = UInt16(Int.random(in: 20_000...50_000)).bigEndian
+            bindResult = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            if bindResult == 0 { break }
+        }
+        try check(bindResult == 0, "无法绑定临时监听 socket")
+        try check(listen(fd, 1) == 0, "无法监听临时 socket")
+        var bound = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let nameResult = withUnsafeMutablePointer(to: &bound) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        try check(nameResult == 0, "无法读取临时 socket 端口")
+        let occupiedPort = Int(UInt16(bigEndian: bound.sin_port))
+        let allocator = PortAllocator()
+        try check(!allocator.isPortAvailable(occupiedPort), "占用端口被错误判定为可用")
+        let allocated = try allocator.allocatePort(preferred: nil, range: occupiedPort...(occupiedPort + 10), excluding: [occupiedPort + 1])
+        try check(allocated != occupiedPort, "分配到了被占用端口")
+        try check(allocated != occupiedPort + 1, "分配到了排除端口")
+        try check((occupiedPort...(occupiedPort + 10)).contains(allocated), "分配端口超出范围")
+        allocator.releasePort(allocated)
+        let reallocated = try allocator.allocatePort(preferred: allocated, range: occupiedPort...(occupiedPort + 10), excluding: [])
+        try check(reallocated == allocated, "释放后的首选端口未能立即重用")
+    }
+
+    private static func testProfileStoreRoundTrip() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("HeadlessHubSelfTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProfileStore(baseDirectoryURL: root)
+        let profileA = BrowserProfile(name: "配置 A", group: "组一", enginePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", initialURL: "https://example.com", headless: true, dataDirMode: .ephemeral, customDataDir: nil, preferredPort: 9333, viewport: ViewportSize(width: 1024, height: 768), userAgent: "UA-A", proxyServer: "http://127.0.0.1:8080", ignoreCertificateErrors: true, disableGPU: true, extraArguments: "--lang=zh-CN", createdAt: Date(timeIntervalSince1970: 100), updatedAt: Date(timeIntervalSince1970: 101))
+        let profileB = BrowserProfile(name: "配置 B", group: "组二", enginePath: nil, initialURL: "about:blank", headless: false, dataDirMode: .persistent, customDataDir: "/tmp/profile-b", preferredPort: nil, viewport: .mobile390, userAgent: nil, proxyServer: "socks5://127.0.0.1:1080", ignoreCertificateErrors: false, disableGPU: false, extraArguments: "--incognito", createdAt: Date(timeIntervalSince1970: 200), updatedAt: Date(timeIntervalSince1970: 201))
+        let defaultProfile = BrowserProfile()
+        try check(defaultProfile.headless == false, "默认新建实例应为桌面窗口（有头）模式")
+        let settings = AppSettings(defaultEnginePath: profileA.enginePath, portRangeStart: 9333, portRangeEnd: 9444, dataRootDirectory: root.path, autoRefreshIntervalSeconds: 1.5, customEnginePaths: ["/tmp/custom-browser"], confirmOnQuitWithRunningInstances: true, enableGPUAcceleration: false, defaultHeadlessMode: true)
+        try store.saveProfiles([profileA, profileB])
+        try store.saveSettings(settings)
+        let reloaded = ProfileStore(baseDirectoryURL: root)
+        try check(try reloaded.loadProfiles() == [profileA, profileB], "配置列表往返后不一致")
+        try check(try reloaded.loadSettings() == settings, "应用设置往返后不一致")
+
+        // 验证缺少 enableGPUAcceleration / defaultHeadlessMode 键的旧版 settings.json 向后兼容
+        let legacyJSON = """
+        {
+          "autoRefreshIntervalSeconds": 2.0,
+          "confirmOnQuitWithRunningInstances": false,
+          "customEnginePaths": [],
+          "dataRootDirectory": "\(root.path)",
+          "portRangeEnd": 9399,
+          "portRangeStart": 9222
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: root.appendingPathComponent("settings.json"), options: .atomic)
+        let legacySettings = try reloaded.loadSettings()
+        try check(legacySettings.enableGPUAcceleration == true, "旧版 settings.json 解码后 enableGPUAcceleration 应默认为 true")
+        try check(legacySettings.defaultHeadlessMode == false, "旧版 settings.json 解码后 defaultHeadlessMode 应默认为 false")
+    }
+
+    private static func testLaunchArgumentsBuilder() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("HeadlessHubArgs-\(UUID().uuidString)", isDirectory: true)
+        let quotedArgs = "--lang=\"zh-CN\" --foo='bar baz'"
+        let shellProfile = BrowserProfile(initialURL: "https://example.com", headless: true, extraArguments: quotedArgs)
+        let shellArgs = LaunchArgumentsBuilder.buildArguments(profile: shellProfile, engineKind: .chromeHeadlessShell, port: 9222, dataDirectory: temp)
+        try check(!shellArgs.contains("--headless=new") && !shellArgs.contains("--headless"), "无头专用版不应重复添加 headless 参数")
+        try check(shellArgs.contains(where: { $0.hasPrefix("--remote-debugging-port=") }), "缺少远程调试端口参数")
+        try check(shellArgs.contains("--remote-allow-origins=*"), "缺少远程来源参数")
+        try check(!shellArgs.contains("--disable-blink-features=AutomationControlled"), "默认不应注入反自动化标记参数")
+        try check(!shellArgs.contains(where: { $0.hasPrefix("--user-agent=") }), "未设置自定义 UA 时应使用浏览器原生 User-Agent")
+        try check(shellArgs.contains(where: { $0.hasPrefix("--user-data-dir=") }), "缺少用户数据目录参数")
+        let defaultArgs = LaunchArgumentsBuilder.buildArguments(profile: BrowserProfile(), engineKind: .googleChrome, port: 9221, dataDirectory: temp)
+        try check(!defaultArgs.contains("--headless=new") && !defaultArgs.contains("--headless"), "默认（有头）Chrome 不应包含 headless 参数")
+        try check(!defaultArgs.contains("--disable-blink-features=AutomationControlled"), "默认 Chrome 不应注入反自动化标记参数")
+        try check(!defaultArgs.contains(where: { $0.hasPrefix("--user-agent=") }), "默认 Chrome 未指定自定义 UA 时不应覆盖原生 User-Agent")
+        let chromeHeadless = BrowserProfile(headless: true)
+        let chromeArgs = LaunchArgumentsBuilder.buildArguments(profile: chromeHeadless, engineKind: .googleChrome, port: 9223, dataDirectory: temp)
+        try check(chromeArgs.contains("--headless=new"), "图形版 Chrome 无头模式参数缺失")
+        let chromeGUI = BrowserProfile(headless: false)
+        let guiArgs = LaunchArgumentsBuilder.buildArguments(profile: chromeGUI, engineKind: .googleChrome, port: 9224, dataDirectory: temp)
+        try check(!guiArgs.contains("--headless=new"), "非无头 Chrome 不应包含 headless 参数")
+        let tokenized = LaunchArgumentsBuilder.splitExtraArguments(quotedArgs)
+        try check(tokenized == ["--lang=zh-CN", "--foo=bar baz"], "带引号额外参数分词结果错误：\(tokenized)")
+        let proxyProfile = BrowserProfile(userAgent: "测试 UA", proxyServer: "http://127.0.0.1:8080")
+        let proxyArgs = LaunchArgumentsBuilder.buildArguments(profile: proxyProfile, engineKind: .googleChrome, port: 9225, dataDirectory: temp)
+        try check(proxyArgs.contains("--proxy-server=http://127.0.0.1:8080"), "代理参数缺失")
+        try check(proxyArgs.contains("--user-agent=测试 UA"), "UA 参数缺失")
+        try check(LaunchArgumentsBuilder.normalizedURLString("localhost:3000") == "http://localhost:3000", "localhost URL 应补全 http://")
+        try check(LaunchArgumentsBuilder.normalizedURLString("hark.com") == "https://hark.com", "普通域名应补全 https://")
+        try check(shellArgs.contains("--lang=zh-CN") && shellArgs.contains("--foo=bar baz"), "分词后的额外参数未完整传递")
+        for flag in LaunchArgumentsBuilder.metalGPUArguments {
+            try check(chromeArgs.contains(flag), "默认开启 GPU 加速时缺少参数：\(flag)")
+        }
+        try check(!chromeArgs.contains("--disable-gpu"), "默认开启 GPU 加速时不应包含 --disable-gpu")
+        let softwareProfile = BrowserProfile(disableGPU: true)
+        let softwareArgs = LaunchArgumentsBuilder.buildArguments(profile: softwareProfile, engineKind: .googleChrome, port: 9226, dataDirectory: temp)
+        try check(softwareArgs.contains("--disable-gpu"), "禁用 GPU 时应包含 --disable-gpu")
+        try check(!softwareArgs.contains("--use-angle=metal") && !softwareArgs.contains("--enable-gpu-rasterization") && !softwareArgs.contains("--enable-zero-copy"), "禁用 GPU 时不应包含 Metal 硬件加速参数")
+    }
+
+    private static func testMultiHeadlessE2E() async throws {
+        let detector = EngineDetector()
+        let engines = await detector.detectEngines(customPaths: []).filter { $0.isAvailable && !$0.isEmbedded }
+        guard let engine = engines.first else {
+            throw TestFailure(message: "没有可用于端到端测试的 Chromium 引擎")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("HeadlessHubE2E-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProfileStore(baseDirectoryURL: root)
+        let htmlA = "data:text/html,<html><head><title>HeadlessHub-Instance-A</title></head><body style='background:red;width:100vw;height:100vh'></body></html>"
+        let htmlB = "data:text/html,<html><head><title>HeadlessHub-Instance-B</title></head><body style='background:blue;width:100vw;height:100vh'></body></html>"
+        let profileA = BrowserProfile(name: "实例 A", initialURL: htmlA, headless: true, dataDirMode: .ephemeral)
+        let profileB = BrowserProfile(name: "实例 B", initialURL: htmlB, headless: true, dataDirMode: .ephemeral)
+        try store.saveProfiles([profileA, profileB])
+        let settings = AppSettings(portRangeStart: 9550, portRangeEnd: 9650, dataRootDirectory: root.path)
+        let cdp = CDPClient()
+        let manager = BrowserProcessManager(cdpClient: cdp, portAllocator: PortAllocator(), profileStore: store)
+        defer { manager.terminateAllSynchronously() }
+        await manager.startAll(profiles: [profileA, profileB], engineResolver: { _ in engine }, settings: settings)
+        do {
+            let runtimes = await manager.allRuntimes()
+            guard let runtimeA = runtimes[profileA.id], let runtimeB = runtimes[profileB.id] else { throw TestFailure(message: "未找到两个实例的运行时状态") }
+            try check(runtimeA.status == .running && runtimeB.status == .running, "两个实例未同时处于运行状态")
+            guard let pidA = runtimeA.pid, let pidB = runtimeB.pid, let portA = runtimeA.debugPort, let portB = runtimeB.debugPort else { throw TestFailure(message: "实例缺少 PID 或调试端口") }
+            try check(pidA > 0 && pidB > 0 && pidA != pidB, "两个实例 PID 无效或重复")
+            try check(portA > 0 && portB > 0 && portA != portB, "两个实例调试端口无效或重复")
+            let (targetA, targetB) = try await (waitForPageTarget(client: cdp, port: portA), waitForPageTarget(client: cdp, port: portB))
+            let versionA = try await cdp.fetchVersion(port: portA)
+            let versionB = try await cdp.fetchVersion(port: portB)
+            try check(!(versionA.browser ?? "").isEmpty && !(versionB.browser ?? "").isEmpty, "CDP 版本信息缺少 browser 字段")
+            guard let wsA = targetA.webSocketDebuggerUrl.flatMap(URL.init(string:)), let wsB = targetB.webSocketDebuggerUrl.flatMap(URL.init(string:)) else { throw TestFailure(message: "页面 target 缺少 WebSocket 地址") }
+            try await waitUntilTitle(cdp: cdp, wsURL: wsA, expected: "HeadlessHub-Instance-A")
+            try await waitUntilTitle(cdp: cdp, wsURL: wsB, expected: "HeadlessHub-Instance-B")
+            try check(try await cdp.evaluateJS(wsURL: wsA, expression: "document.title").stringValue == "HeadlessHub-Instance-A", "实例 A 初始标题不匹配")
+            try check(try await cdp.evaluateJS(wsURL: wsB, expression: "document.title").stringValue == "HeadlessHub-Instance-B", "实例 B 初始标题不匹配")
+            let webglScript = """
+            (() => {
+              const c = document.createElement('canvas');
+              const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+              if (!gl) return 'NO_WEBGL';
+              const ext = gl.getExtension('WEBGL_debug_renderer_info');
+              return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
+            })()
+            """
+            let renderer = try await cdp.evaluateJS(wsURL: wsA, expression: webglScript).stringValue ?? ""
+            print("🔎 WebGL 渲染器探测：\(renderer)")
+            try check(!renderer.isEmpty && renderer != "NO_WEBGL" && renderer.contains("Metal"), "Metal GPU 硬件加速未生效，实际渲染器：\(renderer)")
+            let navigatedA = "data:text/html,<title>HeadlessHub-Navigated-A</title><body>navigated</body>"
+            try await cdp.navigate(wsURL: wsA, to: navigatedA)
+            try await waitUntilTitle(cdp: cdp, wsURL: wsA, expected: "HeadlessHub-Navigated-A")
+            let screenshotA = try await cdp.captureScreenshot(wsURL: wsA, format: "png", quality: nil)
+            let screenshotB = try await cdp.captureScreenshot(wsURL: wsB, format: "png", quality: nil)
+            try check(screenshotA.count > 1024 && screenshotB.count > 1024, "截图数据过小")
+            try check(Array(screenshotA.prefix(4)) == [0x89, 0x50, 0x4E, 0x47] && Array(screenshotB.prefix(4)) == [0x89, 0x50, 0x4E, 0x47], "截图不是标准 PNG")
+            let before = try await cdp.listTargets(port: portB).filter { $0.type == "page" }.count
+            let created = try await cdp.createTarget(port: portB, url: "data:text/html,<title>HeadlessHub-Extra</title>")
+            let after = try await cdp.listTargets(port: portB).filter { $0.type == "page" }.count
+            try check(after > before, "创建第二个标签页后 target 数量未增加")
+            try await cdp.closeTarget(port: portB, targetId: created.id)
+            try await waitUntilTargetClosed(client: cdp, port: portB, targetId: created.id)
+            await manager.refreshAllMetrics()
+            let refreshed = await manager.allRuntimes().values
+            let metrics = refreshed.compactMap(\.metrics)
+            try check(!metrics.isEmpty, "未读取到任何进程指标")
+            try check(metrics.allSatisfy { $0.memoryMB > 0 }, "进程内存指标必须大于 0")
+            await manager.stopAll()
+            for _ in 0..<25 {
+                if kill(pidA, 0) != 0 && kill(pidB, 0) != 0 { break }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            try check(kill(pidA, 0) != 0 && kill(pidB, 0) != 0, "stopAll 后仍有浏览器进程存活")
+        } catch {
+            await manager.stopAll()
+            manager.terminateAllSynchronously()
+            throw error
+        }
+    }
+
+    private static func waitForPageTarget(client: CDPClient, port: Int) async throws -> CDPTarget {
+        for _ in 0..<30 {
+            if let target = try await client.listTargets(port: port).first(where: { $0.type == "page" && $0.webSocketDebuggerUrl != nil }) { return target }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw TestFailure(message: "端口 \(port) 未出现可用 page target")
+    }
+
+    private static func waitUntilTitle(cdp: CDPClient, wsURL: URL, expected: String) async throws {
+        for _ in 0..<30 {
+            if try await cdp.evaluateJS(wsURL: wsURL, expression: "document.title").stringValue == expected { return }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw TestFailure(message: "页面标题未更新为 \(expected)")
+    }
+
+    private static func waitUntilTargetClosed(client: CDPClient, port: Int, targetId: String) async throws {
+        for _ in 0..<25 {
+            let remaining = try await client.listTargets(port: port)
+            if !remaining.contains(where: { $0.id == targetId }) { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw TestFailure(message: "关闭的标签页仍然存在")
+    }
+}
+
+private extension CDPEvalResult {
+    var stringValue: String? {
+        guard !isError, let valueJSON else { return nil }
+        if let data = valueJSON.data(using: .utf8), let value = try? JSONDecoder().decode(String.self, from: data) { return value }
+        return valueJSON.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+    }
+}
+
+Task {
+    await HeadlessHubSelfTest.run()
+    exit(0)
+}
+dispatchMain()
