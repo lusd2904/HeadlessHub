@@ -6,7 +6,7 @@ struct HeadlessHubApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("效率神器", id: "main") {
+        WindowGroup("GhostDeck", id: "main") {
             ContentView(viewModel: appDelegate.viewModel, appDelegate: appDelegate)
                 .frame(minWidth: 960, minHeight: 620)
         }

@@ -1,6 +1,6 @@
-# 效率神器（HeadlessHub）
+# GhostDeck（HeadlessHub）
 
-**效率神器**（仓库标识 `HeadlessHub`）是 macOS 原生多开隔离浏览器客户端，默认内置原生 **WebKit（WKWebView）多开引擎**——全部浏览器页面直接内嵌在客户端窗口内运行，支持**单页沉浸浏览**（每实例限定单页、隐藏冗余地址栏与标签栏）、**同屏多开**与每个实例独立的 Cookie / 本地存储 / 代理配置，创建实例默认打开 `https://hark.com`，**零外部浏览器弹窗**；同时完整保留外部 Chromium（桌面窗口 / 无头 CDP）引擎与本机 Docker 无头节点。
+**GhostDeck**（仓库标识 `HeadlessHub`）是 macOS 原生多开隔离浏览器客户端，默认内置原生 **WebKit（WKWebView）多开引擎**——全部浏览器页面直接内嵌在客户端窗口内运行，支持**单页沉浸浏览**（每实例限定单页、隐藏冗余地址栏与标签栏）、**同屏多开**与每个实例独立的 Cookie / 本地存储 / 代理配置，创建实例默认打开 `https://hark.com`，**零外部浏览器弹窗**；同时完整保留外部 Chromium（桌面窗口 / 无头 CDP）引擎与本机 Docker 无头节点。
 
 ## 核心功能
 
@@ -46,10 +46,10 @@ swift run HeadlessHubSelfTest
 
 ~~~sh
 ./scripts/build-app.sh
-open "dist/效率神器.app"
+open "dist/GhostDeck.app"
 ~~~
 
-打包脚本执行 release 构建，生成全尺寸图标、标准应用目录与 Info.plist（保留 `com.headlesshub.app` Bundle ID 以延续已有数据存储），并完成本机 ad-hoc 签名和签名校验。产物位于 `dist/效率神器.app`。单独生成图标可执行：
+打包脚本执行 release 构建，生成全尺寸图标、标准应用目录与 Info.plist（保留 `com.headlesshub.app` Bundle ID 以延续已有数据存储），并完成本机 ad-hoc 签名和签名校验。产物位于 `dist/GhostDeck.app`。单独生成图标可执行：
 
 ~~~sh
 swift scripts/generate-icon.swift /tmp/AppIcon.icns
