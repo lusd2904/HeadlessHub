@@ -14,7 +14,7 @@ BIN_DIR="$(swift build -c release --show-bin-path)"
 rm -rf "$ROOT_DIR/dist/HeadlessHub.app" "$ROOT_DIR/dist/效率神器.app" "$APP_DIR"
 mkdir -p "$RESOURCES" "$CONTENTS/MacOS"
 install -m 755 "$BIN_DIR/HeadlessHubApp" "$CONTENTS/MacOS/HeadlessHub"
-swift "$SCRIPT_DIR/generate-icon.swift" "$RESOURCES/AppIcon.icns"
+swift "$SCRIPT_DIR/generate-icon.swift" "$RESOURCES/AppIcon.icns" "$ROOT_DIR/assets/AppIcon.png"
 
 cat > "$CONTENTS/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -2,19 +2,36 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 
 func fail(_ message: String) -> Never {
     fputs("图标生成失败：\(message)\n", stderr)
     exit(1)
 }
 
-guard CommandLine.arguments.count == 2 else {
-    fail("用法：swift scripts/generate-icon.swift <output-icns-path>")
+guard CommandLine.arguments.count == 2 || CommandLine.arguments.count == 3 else {
+    fail("用法：swift scripts/generate-icon.swift <output-icns-path> [source-png-path]")
 }
 
 let outputURL = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
-let iconsetURL = outputURL.deletingLastPathComponent().appendingPathComponent("HeadlessHub.iconset", isDirectory: true)
+let defaultSourceURL = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+    .appendingPathComponent("assets/AppIcon.png")
+let sourceURL = CommandLine.arguments.count == 3
+    ? URL(fileURLWithPath: CommandLine.arguments[2]).standardizedFileURL
+    : defaultSourceURL
+
 let fm = FileManager.default
+guard fm.fileExists(atPath: sourceURL.path) else {
+    fail("找不到源图标文件：\(sourceURL.path)")
+}
+guard let imageSource = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
+      let sourceImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) else {
+    fail("无法解码源图标图像：\(sourceURL.path)")
+}
+
+let iconsetURL = outputURL.deletingLastPathComponent().appendingPathComponent("GhostDeck.iconset", isDirectory: true)
 try? fm.removeItem(at: iconsetURL)
 do { try fm.createDirectory(at: iconsetURL, withIntermediateDirectories: true) }
 catch { fail("无法创建 iconset：\(error)") }
@@ -27,64 +44,73 @@ let sizes: [(name: String, pixels: Int)] = [
     ("icon_512x512.png", 512), ("icon_512x512@2x.png", 1024)
 ]
 
-func drawIcon(pixels: Int) -> Data? {
+func drawMacOSIcon(pixels: Int, source: CGImage) -> Data? {
     let side = CGFloat(pixels)
-    guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-          let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+    guard let bitmap = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: pixels,
+        pixelsHigh: pixels,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: 0,
+        bitsPerPixel: 0
+    ), let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else {
+        return nil
+    }
+
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current = graphics
+
     let context = graphics.cgContext
     context.setAllowsAntialiasing(true)
     context.setShouldAntialias(true)
-    let bounds = CGRect(x: 0, y: 0, width: side, height: side)
-    let background = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-        NSColor(calibratedRed: 0.055, green: 0.09, blue: 0.25, alpha: 1).cgColor,
-        NSColor(calibratedRed: 0.25, green: 0.13, blue: 0.52, alpha: 1).cgColor,
-        NSColor(calibratedRed: 0.08, green: 0.30, blue: 0.54, alpha: 1).cgColor
-    ] as CFArray, locations: [0, 0.55, 1])!
-    let bgPath = CGPath(roundedRect: bounds.insetBy(dx: side * 0.025, dy: side * 0.025), cornerWidth: side * 0.23, cornerHeight: side * 0.23, transform: nil)
-    context.addPath(bgPath)
+    context.interpolationQuality = .high
+    context.clear(CGRect(x: 0, y: 0, width: side, height: side))
+
+    // Apple macOS icon grid: ~80.5% centered rounded square (~100px inset on 1024px) with 22.5% corner radius
+    let inset = side * 0.09765
+    let cardRect = CGRect(x: inset, y: inset, width: side - inset * 2, height: side - inset * 2)
+    let cornerRadius = cardRect.width * 0.225
+    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+
+    // Soft ambient shadow matching macOS Dock icons
+    context.saveGState()
+    context.setShadow(
+        offset: CGSize(width: 0, height: -side * 0.014),
+        blur: side * 0.026,
+        color: NSColor.black.withAlphaComponent(0.32).cgColor
+    )
+    context.setFillColor(NSColor(calibratedRed: 0.16, green: 0.10, blue: 0.30, alpha: 1).cgColor)
+    context.addPath(cardPath)
+    context.fillPath()
+    context.restoreGState()
+
+    // Clip to rounded icon silhouette and render artwork edge-to-edge inside cardRect
+    context.saveGState()
+    context.addPath(cardPath)
     context.clip()
-    context.drawLinearGradient(background, start: CGPoint(x: 0, y: side), end: CGPoint(x: side, y: 0), options: [])
-    context.setFillColor(NSColor.white.withAlphaComponent(0.07).cgColor)
-    context.fillEllipse(in: CGRect(x: side * 0.57, y: side * 0.62, width: side * 0.62, height: side * 0.62))
+    context.draw(source, in: cardRect)
 
-    func window(_ rect: CGRect, tint: NSColor, alpha: CGFloat, offset: CGFloat) {
-        let frame = rect.offsetBy(dx: offset, dy: offset)
-        let path = CGPath(roundedRect: frame, cornerWidth: side * 0.075, cornerHeight: side * 0.075, transform: nil)
-        context.setFillColor(NSColor(calibratedRed: 0.06, green: 0.09, blue: 0.19, alpha: alpha).cgColor)
-        context.addPath(path)
-        context.fillPath()
-        context.setStrokeColor(tint.withAlphaComponent(alpha * 0.65).cgColor)
-        context.setLineWidth(max(1, side * 0.008))
-        context.addPath(path)
-        context.strokePath()
-        let titleY = frame.maxY - side * 0.13
-        context.setFillColor(tint.withAlphaComponent(alpha * 0.8).cgColor)
-        context.fillEllipse(in: CGRect(x: frame.minX + side * 0.075, y: titleY, width: side * 0.025, height: side * 0.025))
-        context.setFillColor(NSColor.white.withAlphaComponent(alpha * 0.22).cgColor)
-        context.fill(CGRect(x: frame.minX + side * 0.13, y: titleY + side * 0.006, width: side * 0.24, height: side * 0.012))
-        let inner = CGRect(x: frame.minX + side * 0.07, y: frame.minY + side * 0.07, width: frame.width - side * 0.14, height: frame.height - side * 0.23)
-        context.setFillColor(NSColor(calibratedRed: 0.12, green: 0.18, blue: 0.32, alpha: alpha).cgColor)
-        context.fill(CGRect(x: inner.minX, y: inner.minY, width: inner.width * 0.58, height: inner.height))
-        context.setFillColor(tint.withAlphaComponent(alpha * 0.9).cgColor)
-        context.fillEllipse(in: CGRect(x: inner.maxX - side * 0.105, y: inner.minY + side * 0.055, width: side * 0.065, height: side * 0.065))
-    }
+    // Subtle inner rim highlight for crisp separation on dark and light Docks
+    let rimInset = max(0.5, side * 0.0012)
+    let rimRect = cardRect.insetBy(dx: rimInset, dy: rimInset)
+    let rimRadius = max(1, cornerRadius - rimInset)
+    let rimPath = CGPath(roundedRect: rimRect, cornerWidth: rimRadius, cornerHeight: rimRadius, transform: nil)
+    context.setStrokeColor(NSColor.white.withAlphaComponent(0.16).cgColor)
+    context.setLineWidth(max(0.75, side * 0.0025))
+    context.addPath(rimPath)
+    context.strokePath()
+    context.restoreGState()
 
-    window(CGRect(x: side * 0.19, y: side * 0.30, width: side * 0.60, height: side * 0.45), tint: NSColor(calibratedRed: 0.28, green: 0.88, blue: 1, alpha: 1), alpha: 0.38, offset: side * 0.055)
-    window(CGRect(x: side * 0.19, y: side * 0.30, width: side * 0.60, height: side * 0.45), tint: NSColor(calibratedRed: 0.56, green: 0.88, blue: 1, alpha: 1), alpha: 0.98, offset: 0)
-
-    let glowRect = CGRect(x: side * 0.69, y: side * 0.69, width: side * 0.13, height: side * 0.13)
-    context.setShadow(offset: .zero, blur: side * 0.045, color: NSColor(calibratedRed: 0.25, green: 1, blue: 0.72, alpha: 0.85).cgColor)
-    context.setFillColor(NSColor(calibratedRed: 0.32, green: 1, blue: 0.72, alpha: 1).cgColor)
-    context.fillEllipse(in: glowRect)
-    context.setShadow(offset: .zero, blur: 0, color: nil)
     return bitmap.representation(using: .png, properties: [:])
 }
 
 for entry in sizes {
-    guard let png = drawIcon(pixels: entry.pixels) else {
+    guard let png = drawMacOSIcon(pixels: entry.pixels, source: sourceImage) else {
         fail("无法绘制 \(entry.pixels)×\(entry.pixels) PNG")
     }
     do { try png.write(to: iconsetURL.appendingPathComponent(entry.name), options: .atomic) }
@@ -93,11 +119,13 @@ for entry in sizes {
 
 do { try fm.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true) }
 catch { fail("无法创建输出目录：\(error)") }
+
 let task = Process()
 task.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 task.arguments = ["-c", "icns", iconsetURL.path, "-o", outputURL.path]
 do { try task.run(); task.waitUntilExit() }
 catch { fail("无法启动 iconutil：\(error)") }
 guard task.terminationStatus == 0 else { fail("iconutil 退出码：\(task.terminationStatus)") }
+
 try? fm.removeItem(at: iconsetURL)
 print("已生成图标：\(outputURL.path)")
