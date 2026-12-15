@@ -126,7 +126,7 @@ struct PreviewCanvasView: View {
                         ContentUnavailableView {
                             Label("浏览器实例已挂起", systemImage: "pause.circle.fill")
                         } description: {
-                            Text("已保存 \(viewModel.pageTargets(profile.id).count) 个标签页与用户目录数据，点击唤醒继续浏览。")
+                            Text("已保存当前网页状态与用户目录数据，点击唤醒继续浏览。")
                         } actions: {
                             StartStopButton(viewModel: viewModel, profile: profile)
                                 .buttonStyle(.borderedProminent)

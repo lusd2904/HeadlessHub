@@ -51,7 +51,7 @@ public struct BrowserProfile: Identifiable, Codable, Equatable, Hashable, Sendab
         name: String = "新建配置",
         group: String = "默认分组",
         enginePath: String? = nil,
-        initialURL: String = "about:blank",
+        initialURL: String = "https://hark.com",
         headless: Bool = false,
         dataDirMode: DataDirMode = .persistent,
         customDataDir: String? = nil,

@@ -208,7 +208,10 @@ final class EmbeddedWebDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, W
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        manager?.openPopupTab(for: profileID, configuration: configuration, sourceWebView: webView)
+        if navigationAction.request.url != nil {
+            webView.load(navigationAction.request)
+        }
+        return nil
     }
 
     func webViewDidClose(_ webView: WKWebView) {
@@ -307,7 +310,7 @@ final class EmbeddedBrowserManager {
         let session = createSession(for: profile, logMessage: "已启动内置原生隔离浏览器（\(profile.dataDirMode == .persistent ? "持久化数据" : "临时会话")）")
         sessions[profile.id] = session
 
-        let initialAddress = LaunchArgumentsBuilder.normalizedURLString(profile.initialURL) ?? "about:blank"
+        let initialAddress = LaunchArgumentsBuilder.normalizedURLString(profile.initialURL) ?? "https://hark.com"
         let config = makeWebViewConfiguration(dataStore: session.dataStore)
         let initialFrame = NSRect(x: 0, y: 0, width: max(800, profile.viewport.width), height: max(600, profile.viewport.height))
         let tab = createTabInstance(for: session, configuration: config, frame: initialFrame)
@@ -349,31 +352,27 @@ final class EmbeddedBrowserManager {
         let config = makeWebViewConfiguration(dataStore: session.dataStore)
         let initialFrame = NSRect(x: 0, y: 0, width: max(800, profile.viewport.width), height: max(600, profile.viewport.height))
 
-        let savedTabs = snapshot.tabs.isEmpty
-            ? [SavedTabSnapshot(id: UUID().uuidString, title: "新标签页", url: LaunchArgumentsBuilder.normalizedURLString(profile.initialURL) ?? "about:blank")]
-            : snapshot.tabs
+        let preferredTab = snapshot.tabs.first(where: { $0.id == snapshot.activeTabID }) ?? snapshot.tabs.first
+        let singleTab = preferredTab ?? SavedTabSnapshot(
+            id: UUID().uuidString,
+            title: "网页",
+            url: LaunchArgumentsBuilder.normalizedURLString(profile.initialURL) ?? "https://hark.com"
+        )
 
-        for savedTab in savedTabs {
-            let tab = createTabInstance(id: savedTab.id, for: session, configuration: config, frame: initialFrame)
-            tab.title = savedTab.title.isEmpty ? "新标签页" : savedTab.title
-            tab.url = savedTab.url
-            if let stateData = interactionStates[savedTab.id] {
-                tab.webView.interactionState = stateData
-            }
-            if tab.webView.url == nil,
-               let normalized = LaunchArgumentsBuilder.normalizedURLString(savedTab.url),
-               let url = URL(string: normalized) {
-                tab.webView.load(URLRequest(url: url))
-            }
-            session.tabs.append(tab)
+        let tab = createTabInstance(id: singleTab.id, for: session, configuration: config, frame: initialFrame)
+        tab.title = singleTab.title.isEmpty ? "网页" : singleTab.title
+        tab.url = singleTab.url
+        if let stateData = interactionStates[singleTab.id] {
+            tab.webView.interactionState = stateData
         }
-
-        if let activeID = snapshot.activeTabID, session.tabs.contains(where: { $0.id == activeID }) {
-            session.activeTabID = activeID
-        } else {
-            session.activeTabID = session.tabs.first?.id
+        if tab.webView.url == nil,
+           let normalized = LaunchArgumentsBuilder.normalizedURLString(singleTab.url),
+           let url = URL(string: normalized) {
+            tab.webView.load(URLRequest(url: url))
         }
-        session.appendLog("已从挂起快照恢复 \(session.tabs.count) 个标签页。")
+        session.tabs = [tab]
+        session.activeTabID = tab.id
+        session.appendLog("已从挂起快照恢复页面会话。")
         let runtime = session.toRuntime()
         onSessionChange?(profile.id, runtime)
         return runtime
@@ -383,7 +382,7 @@ final class EmbeddedBrowserManager {
         guard let session = sessions[profileID] else { return nil }
         var tabs: [SavedTabSnapshot] = []
         var interactionStates: [String: Data] = [:]
-        for tab in session.tabs {
+        if let tab = session.activeTab ?? session.tabs.first {
             let currentURL = tab.webView.url?.absoluteString ?? tab.url
             let currentTitle = tab.webView.title ?? tab.title
             let stateFile = "tab-\(tab.id).state"
@@ -402,7 +401,7 @@ final class EmbeddedBrowserManager {
         let previewPNG = includePreview ? await takeSnapshot(profileID)?.pngData : nil
         return EmbeddedSessionCapture(
             tabs: tabs,
-            activeTabID: session.activeTabID,
+            activeTabID: session.activeTabID ?? tabs.first?.id,
             interactionStates: interactionStates,
             sessionCookies: sessionCookies,
             previewPNG: previewPNG
@@ -620,12 +619,22 @@ final class EmbeddedBrowserManager {
 
     func createTab(for profileID: UUID, url: String? = nil) {
         guard let session = sessions[profileID] else { return }
-        let frame = session.activeTab?.webView.bounds ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let address = LaunchArgumentsBuilder.normalizedURLString(url ?? "https://hark.com") ?? "https://hark.com"
+        if let existing = session.activeTab ?? session.tabs.first {
+            session.tabs = [existing]
+            session.activeTabID = existing.id
+            if let targetURL = URL(string: address) {
+                existing.url = targetURL.absoluteString
+                existing.webView.load(URLRequest(url: targetURL))
+            }
+            notifyChange(for: profileID)
+            return
+        }
+        let frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
         let config = makeWebViewConfiguration(dataStore: session.dataStore)
         let tab = createTabInstance(for: session, configuration: config, frame: frame)
-        session.tabs.append(tab)
+        session.tabs = [tab]
         session.activeTabID = tab.id
-        let address = LaunchArgumentsBuilder.normalizedURLString(url ?? "about:blank") ?? "about:blank"
         if let targetURL = URL(string: address) {
             tab.url = targetURL.absoluteString
             tab.webView.load(URLRequest(url: targetURL))
@@ -634,7 +643,12 @@ final class EmbeddedBrowserManager {
     }
 
     func closeTab(_ tabID: String, for profileID: UUID) {
-        guard let session = sessions[profileID], let index = session.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        guard let session = sessions[profileID] else { return }
+        if session.tabs.count <= 1 {
+            navigate(profileID, to: "https://hark.com")
+            return
+        }
+        guard let index = session.tabs.firstIndex(where: { $0.id == tabID }) else { return }
         let removed = session.tabs.remove(at: index)
         removed.observations.removeAll()
         removed.webView.stopLoading()
@@ -642,11 +656,7 @@ final class EmbeddedBrowserManager {
         removed.webView.uiDelegate = nil
         removed.webView.removeFromSuperview()
         if session.activeTabID == tabID {
-            session.activeTabID = session.tabs.indices.contains(index) ? session.tabs[index].id : session.tabs.last?.id
-        }
-        if session.tabs.isEmpty {
-            createTab(for: profileID, url: "about:blank")
-            return
+            session.activeTabID = session.tabs.first?.id
         }
         notifyChange(for: profileID)
     }

@@ -63,7 +63,11 @@ private struct SidebarInstanceRow: View {
                 HStack(spacing: 5) {
                     Text(viewModel.engine(for: profile)?.kind.shortLabel ?? "未配置")
                     if let port = runtime.debugPort { Text(":\(String(port))").monospaced() }
-                    Text("\(viewModel.pageTargets(profile.id).count) 页")
+                    if runtime.status == .suspended {
+                        Text("已挂起").foregroundStyle(.indigo)
+                    } else if runtime.status == .error {
+                        Text("异常").foregroundStyle(.red)
+                    }
                     if let metrics = runtime.metrics { Text(String(format: "%.0f MB", metrics.memoryMB)).monospacedDigit() }
                 }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }

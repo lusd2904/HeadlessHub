@@ -22,7 +22,7 @@ struct ConsolePanelView: View {
                     Task { await viewModel.evaluate(profileID, expression: code); isEvaluating = false }
                 } label: { Label(isEvaluating ? "执行中…" : "运行 JavaScript", systemImage: "play.fill") }
                     .buttonStyle(.borderedProminent).disabled(isEvaluating || viewModel.runtime(profileID).status != .running)
-                Text("在当前活跃标签页中执行").font(.caption).foregroundStyle(.secondary)
+                Text("在当前网页中执行").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("清空历史") { viewModel.consoleHistory[profileID] = [] }
             }

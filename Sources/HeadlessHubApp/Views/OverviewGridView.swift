@@ -46,8 +46,9 @@ struct OverviewGridView: View {
                                 Task {
                                     _ = await viewModel.createBatch(
                                         template: BrowserProfile(
-                                            name: "体验实例",
+                                            name: "账号",
                                             enginePath: viewModel.settings.defaultEnginePath,
+                                            initialURL: "https://hark.com",
                                             headless: viewModel.settings.defaultHeadlessMode,
                                             disableGPU: !viewModel.settings.enableGPUAcceleration
                                         ),
@@ -106,27 +107,21 @@ struct OverviewGridView: View {
 private struct OverviewLiveCard: View {
     let viewModel: AppViewModel
     let profile: BrowserProfile
-    @ViewState private var address = ""
-    @FocusState private var focused: Bool
 
     var body: some View {
         let state = viewModel.embeddedTabState(profile.id)
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text(profile.name).font(.headline).lineLimit(1)
+                Spacer()
                 Button { Task { await viewModel.goBack(profile.id) } } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.borderless).disabled(!state.canGoBack).help("后退")
                 Button { Task { await viewModel.reload(profile.id) } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless).help("刷新")
-                TextField("输入网址", text: $address)
-                    .font(.caption.monospaced())
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focused)
-                    .onSubmit { Task { await viewModel.navigate(profile.id, to: address) } }
                 Button { viewModel.selection = .instance(profile.id) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     .buttonStyle(.borderless).help("放大进入专属工作台")
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
             Divider()
             if let webView = viewModel.embeddedBrowserManager.activeWebView(for: profile.id) {
@@ -137,10 +132,6 @@ private struct OverviewLiveCard: View {
         .background(.background, in: RoundedRectangle(cornerRadius: 12))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
-        .onAppear { address = viewModel.activeTarget(profile.id)?.url ?? profile.initialURL }
-        .onChange(of: viewModel.activeTarget(profile.id)?.url) { _, value in
-            if !focused { address = value ?? profile.initialURL }
-        }
     }
 }
 
@@ -175,7 +166,15 @@ private struct OverviewInstanceCard: View {
                         Text(runtime.status == .running ? "等待页面画面" : runtime.status.displayName).font(.caption)
                     }.foregroundStyle(.secondary)
                 }
-            }.frame(height: 168).clipped()
+            }
+            .frame(height: 168)
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if runtime.status != .suspended {
+                    viewModel.selection = .instance(profile.id)
+                }
+            }
             VStack(alignment: .leading, spacing: 11) {
                 HStack { Text(profile.name).font(.headline).lineLimit(1); Spacer(); StatusBadge(status: runtime.status) }
                 Text(viewModel.activeTarget(profile.id)?.url ?? profile.initialURL).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)

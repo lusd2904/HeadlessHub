@@ -51,10 +51,25 @@ struct ContentView: View {
                     DownloadsPopoverView(viewModel: viewModel)
                 }
                 if viewModel.selection != .docker {
+                if let selectedID = viewModel.selectedID, viewModel.runtime(selectedID).status == .running {
+                    Button { Task { await viewModel.reload(selectedID) } } label: { Label("刷新当前网页", systemImage: "arrow.clockwise") }
+                        .help("刷新当前页面 (⌘R)")
+                    Button { Task { await viewModel.suspend(selectedID) } } label: { Label("挂起当前实例", systemImage: "pause.circle") }
+                        .disabled(viewModel.busyIDs.contains(selectedID))
+                        .help("挂起当前实例并释放内存")
+                    Button { viewModel.showsInspectorPanels.toggle() } label: {
+                        Label(
+                            viewModel.showsInspectorPanels ? "隐藏调试栏" : "显示调试栏",
+                            systemImage: "slider.horizontal.3"
+                        )
+                    }
+                    .help(viewModel.showsInspectorPanels ? "隐藏信息与调试栏 (⌥⌘I)" : "显示信息、地址栏与调试工具 (⌥⌘I)")
+                    Divider()
+                }
                 Button { Task { await viewModel.startAll() } } label: { Label("全部启动", systemImage: "play.circle") }
                     .help("启动或唤醒全部实例").disabled(viewModel.profiles.isEmpty)
                 Button { Task { await viewModel.suspendAll() } } label: { Label("全部挂起", systemImage: "pause.circle") }
-                    .help("保存标签页与登录态并释放内存").disabled(viewModel.runningCount == 0)
+                    .help("保存网页状态与登录态并释放内存").disabled(viewModel.runningCount == 0)
                 Button { Task { await viewModel.stopAll() } } label: { Label("全部停止", systemImage: "stop.circle") }
                     .disabled(!viewModel.runtimes.values.contains { $0.status.canStop })
                 Divider()

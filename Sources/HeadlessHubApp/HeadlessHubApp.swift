@@ -6,7 +6,7 @@ struct HeadlessHubApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("HeadlessHub", id: "main") {
+        WindowGroup("效率神器", id: "main") {
             ContentView(viewModel: appDelegate.viewModel, appDelegate: appDelegate)
                 .frame(minWidth: 960, minHeight: 620)
         }
@@ -19,13 +19,27 @@ struct HeadlessHubApp: App {
                     .keyboardShortcut("n", modifiers: [.command, .shift])
             }
             CommandMenu("实例") {
-                Button("刷新当前实例画面") {
+                Button("刷新当前网页") {
                     if let id = appDelegate.viewModel.selectedID {
-                        Task { await appDelegate.viewModel.capture(id) }
+                        Task { await appDelegate.viewModel.reload(id) }
                     } else {
                         Task { await appDelegate.viewModel.refreshAllScreenshots() }
                     }
                 }.keyboardShortcut("r", modifiers: .command)
+                Button("后退上一页") {
+                    if let id = appDelegate.viewModel.selectedID {
+                        Task { await appDelegate.viewModel.goBack(id) }
+                    }
+                }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(appDelegate.viewModel.selectedID.map { appDelegate.viewModel.runtime($0).status != .running } ?? true)
+                Button("前进下一页") {
+                    if let id = appDelegate.viewModel.selectedID {
+                        Task { await appDelegate.viewModel.goForward(id) }
+                    }
+                }
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(appDelegate.viewModel.selectedID.map { appDelegate.viewModel.runtime($0).status != .running } ?? true)
                 Button("挂起当前实例") {
                     if let id = appDelegate.viewModel.selectedID {
                         Task { await appDelegate.viewModel.suspend(id) }

@@ -328,7 +328,7 @@ private struct DockerBatchCreateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ViewState private var count = 3
     @ViewState private var namePrefix = "Docker 浏览器"
-    @ViewState private var initialURL = "https://example.com"
+    @ViewState private var initialURL = "https://hark.com"
     @ViewState private var viewport = ViewportSize.desktop1280
     @ViewState private var startImmediately = true
     @ViewState private var isCreating = false

@@ -77,7 +77,7 @@ struct EmbeddedBrowserView: View {
                 ContentUnavailableView {
                     Label("浏览器实例已挂起", systemImage: "pause.circle.fill")
                 } description: {
-                    Text("已保存当前 \(viewModel.pageTargets(profile.id).count) 个标签页、浏览历史与会话登录态，内存已释放。")
+                    Text("已保存当前网页状态、浏览历史与会话登录态，内存已释放。")
                 } actions: {
                     StartStopButton(viewModel: viewModel, profile: profile)
                         .buttonStyle(.borderedProminent)

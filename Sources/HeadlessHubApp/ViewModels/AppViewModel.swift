@@ -264,6 +264,7 @@ final class AppViewModel {
     func newProfile() {
         editorProfile = BrowserProfile(
             enginePath: settings.defaultEnginePath,
+            initialURL: "https://hark.com",
             headless: settings.defaultHeadlessMode,
             disableGPU: !settings.enableGPUAcceleration
         )
@@ -512,23 +513,33 @@ final class AppViewModel {
         }
     }
     func newTarget(_ id: UUID) async {
+        let defaultURL = profile(id)?.initialURL ?? "https://hark.com"
         if embeddedBrowserManager.hasSession(for: id) {
-            embeddedBrowserManager.createTab(for: id, url: "about:blank")
+            embeddedBrowserManager.navigate(id, to: defaultURL)
             return
         }
         await perform {
             guard let port = self.runtime(id).debugPort else { throw BrowserProcessError.missingDebugPort(id) }
-            let target = try await self.cdpClient.createTarget(port: port, url: "about:blank")
+            if let existing = self.pageTargets(id).first {
+                await self.selectTarget(existing, for: id)
+                return
+            }
+            let target = try await self.cdpClient.createTarget(port: port, url: LaunchArgumentsBuilder.normalizedURLString(defaultURL) ?? "https://hark.com")
             try await self.refreshTargets(id)
             await self.selectTarget(target, for: id)
         }
     }
     func closeTarget(_ target: CDPTarget, for id: UUID) async {
+        let defaultURL = profile(id)?.initialURL ?? "https://hark.com"
         if embeddedBrowserManager.hasSession(for: id) {
-            embeddedBrowserManager.closeTab(target.id, for: id)
+            embeddedBrowserManager.navigate(id, to: defaultURL)
             return
         }
         await perform {
+            if self.pageTargets(id).count <= 1 {
+                await self.navigate(id, to: defaultURL)
+                return
+            }
             if self.activeStreamProfileID == id { await self.detachLiveStream() }
             guard let port = self.runtime(id).debugPort else { throw BrowserProcessError.missingDebugPort(id) }
             try await self.cdpClient.closeTarget(port: port, targetId: target.id)
@@ -1346,27 +1357,13 @@ final class AppViewModel {
         }
         do {
             var launchProfile = profile
-            if let firstURL = snapshot.tabs.first?.url, !firstURL.isEmpty {
+            let preferredTab = snapshot.tabs.first(where: { $0.id == snapshot.activeTabID }) ?? snapshot.tabs.first
+            if let firstURL = preferredTab?.url, !firstURL.isEmpty {
                 launchProfile.initialURL = firstURL
             }
             let result = try await processManager.startInstance(profile: launchProfile, engine: engine, settings: settings)
             runtimes[profile.id] = result
             await attachCDPDownloadMonitor(for: profile.id, runtime: result)
-            if let port = result.debugPort, snapshot.tabs.count > 1 {
-                for extraTab in snapshot.tabs.dropFirst() {
-                    if let targetURL = LaunchArgumentsBuilder.normalizedURLString(extraTab.url) {
-                        _ = try? await cdpClient.createTarget(port: port, url: targetURL)
-                    }
-                }
-                try? await refreshTargets(profile.id)
-                if let activeID = snapshot.activeTabID,
-                   let activeTab = snapshot.tabs.first(where: { $0.id == activeID }),
-                   let matched = pageTargets(profile.id).first(where: { $0.url == activeTab.url }) {
-                    try? await cdpClient.activateTarget(port: port, targetId: matched.id)
-                    await processManager.updateActiveTarget(profileID: profile.id, targetID: matched.id)
-                    runtimes[profile.id]?.activeTargetID = matched.id
-                }
-            }
             await capture(profile.id, reportErrors: false)
         } catch {
             report(error)

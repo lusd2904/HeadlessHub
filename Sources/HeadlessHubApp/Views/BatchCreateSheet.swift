@@ -15,8 +15,9 @@ struct BatchCreateSheet: View {
     init(viewModel: AppViewModel) {
         self.viewModel = viewModel
         _template = ViewState(initialValue: BrowserProfile(
-            name: "浏览器",
+            name: "账号",
             enginePath: viewModel.settings.defaultEnginePath,
+            initialURL: "https://hark.com",
             headless: viewModel.settings.defaultHeadlessMode,
             disableGPU: !viewModel.settings.enableGPUAcceleration
         ))

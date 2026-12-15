@@ -95,8 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setupMenuBarItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: "HeadlessHub")
-            button.toolTip = "HeadlessHub 多开隔离浏览器"
+            button.image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: "效率神器")
+            button.toolTip = "效率神器 多开隔离浏览器"
         }
         let menu = NSMenu()
         menu.delegate = self
@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(summary)
         menu.addItem(.separator())
 
-        let showItem = NSMenuItem(title: "打开 HeadlessHub 主窗口", action: #selector(handleShowMainWindow), keyEquivalent: "")
+        let showItem = NSMenuItem(title: "打开 效率神器 主窗口", action: #selector(handleShowMainWindow), keyEquivalent: "")
         showItem.target = self
         menu.addItem(showItem)
 
