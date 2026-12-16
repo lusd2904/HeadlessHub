@@ -84,3 +84,48 @@ public struct BrowserProfile: Identifiable, Codable, Equatable, Hashable, Sendab
         self.updatedAt = updatedAt ?? createdAt
     }
 }
+
+public enum ProfileOrdering {
+    public static func reordering(
+        _ profiles: [BrowserProfile],
+        visibleIDs: [UUID],
+        fromOffsets: IndexSet,
+        toOffset: Int
+    ) -> [BrowserProfile] {
+        let visibleSet = Set(visibleIDs)
+        let visible = profiles.filter { visibleSet.contains($0.id) }
+        guard !visible.isEmpty else { return profiles }
+        let validOffsets = IndexSet(fromOffsets.filter { $0 >= 0 && $0 < visible.count })
+        guard !validOffsets.isEmpty else { return profiles }
+
+        let clampedDestination = min(max(0, toOffset), visible.count)
+        let moving = validOffsets.sorted().map { visible[$0] }
+        let removedBeforeDestination = validOffsets.filter { $0 < clampedDestination }.count
+        let adjustedDestination = clampedDestination - removedBeforeDestination
+
+        var reorderedVisible: [BrowserProfile] = []
+        reorderedVisible.reserveCapacity(visible.count)
+        for (index, item) in visible.enumerated() where !validOffsets.contains(index) {
+            reorderedVisible.append(item)
+        }
+        reorderedVisible.insert(contentsOf: moving, at: adjustedDestination)
+
+        var result = profiles
+        var nextVisibleIndex = 0
+        for index in result.indices where visibleSet.contains(result[index].id) {
+            result[index] = reorderedVisible[nextVisibleIndex]
+            nextVisibleIndex += 1
+        }
+        return result
+    }
+
+    public static func movingToTop(_ profiles: [BrowserProfile], id: UUID) -> [BrowserProfile] {
+        guard let index = profiles.firstIndex(where: { $0.id == id }), index > 0 else {
+            return profiles
+        }
+        var next = profiles
+        let target = next.remove(at: index)
+        next.insert(target, at: 0)
+        return next
+    }
+}

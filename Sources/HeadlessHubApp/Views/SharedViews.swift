@@ -116,6 +116,8 @@ struct InstanceContextMenu: View {
             }
             .disabled(viewModel.busyIDs.contains(profile.id))
         }
+        Button("移到顶部", systemImage: "arrow.up.to.line") { viewModel.moveProfileToTop(profile.id) }
+            .disabled(viewModel.profiles.first?.id == profile.id)
         Button("克隆实例", systemImage: "square.on.square") { viewModel.clone(profile) }
         if !isEmbedded {
             Button("复制 CDP 地址", systemImage: "doc.on.doc") { viewModel.copy(viewModel.endpoint(profile.id)) }

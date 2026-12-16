@@ -298,6 +298,31 @@ final class AppViewModel {
         copy.updatedAt = Date()
         _ = saveProfile(copy)
     }
+    func moveFilteredProfiles(fromOffsets: IndexSet, toOffset: Int) {
+        let next = ProfileOrdering.reordering(
+            profiles,
+            visibleIDs: filteredProfiles.map(\.id),
+            fromOffsets: fromOffsets,
+            toOffset: toOffset
+        )
+        guard next != profiles else { return }
+        do {
+            try profileStore.saveProfiles(next)
+            profiles = next
+        } catch {
+            report(error)
+        }
+    }
+    func moveProfileToTop(_ id: UUID) {
+        let next = ProfileOrdering.movingToTop(profiles, id: id)
+        guard next != profiles else { return }
+        do {
+            try profileStore.saveProfiles(next)
+            profiles = next
+        } catch {
+            report(error)
+        }
+    }
     func delete(_ profile: BrowserProfile, removeData: Bool) async {
         guard !busyIDs.contains(profile.id) else { return }
         busyIDs.insert(profile.id)

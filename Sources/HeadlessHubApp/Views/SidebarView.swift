@@ -27,11 +27,24 @@ struct SidebarView: View {
                     Text(viewModel.dockerIsOnline ? "\(viewModel.dockerHealth?.runningCount ?? 0) 运行" : "离线")
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }.padding(.vertical, 6).tag(WorkspaceSelection.docker)
-                Section("浏览器实例") {
+                Section {
                     ForEach(viewModel.filteredProfiles) { profile in
                         SidebarInstanceRow(viewModel: viewModel, profile: profile)
                             .tag(WorkspaceSelection.instance(profile.id))
                             .contextMenu { InstanceContextMenu(viewModel: viewModel, profile: profile) }
+                    }
+                    .onMove { source, destination in
+                        viewModel.moveFilteredProfiles(fromOffsets: source, toOffset: destination)
+                    }
+                } header: {
+                    HStack {
+                        Text("浏览器实例")
+                        Spacer()
+                        if viewModel.profiles.count > 1 {
+                            Text("拖拽排序")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
             }.listStyle(.sidebar)
@@ -74,6 +87,12 @@ private struct SidebarInstanceRow: View {
             Spacer(minLength: 0)
             if hovering || viewModel.busyIDs.contains(profile.id) {
                 StartStopButton(viewModel: viewModel, profile: profile).labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
+            if hovering && viewModel.filteredProfiles.count > 1 {
+                Image(systemName: "line.3.horizontal")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .help("按住上下拖动可调整排序")
             }
         }.padding(.vertical, 6).onHover { hovering = $0 }
     }

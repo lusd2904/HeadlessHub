@@ -16,7 +16,8 @@ struct HeadlessHubSelfTest {
             ("启动参数构造", testLaunchArgumentsBuilder),
             ("真实多无头浏览器并发端到端", testMultiHeadlessE2E),
             ("会话挂起快照、Cookie 快照与新版设置向后兼容", testSessionSnapshotAndSettingsCompat),
-            ("无头 Chromium 本地下载直存与脱离重连验证", testChromiumDownloadAndDetachReattach)
+            ("无头 Chromium 本地下载直存与脱离重连验证", testChromiumDownloadAndDetachReattach),
+            ("实例拖拽排序与置顶持久化", testProfileOrderingAndPersistence)
         ]
         var passed = 0
         print("HeadlessHub 自测开始（共 \(tests.count) 组）")
@@ -446,6 +447,49 @@ struct HeadlessHubSelfTest {
             try await Task.sleep(for: .milliseconds(200))
         }
         try check(kill(pid, 0) != 0, "stopAll 后接管的浏览器进程仍未退出")
+    }
+
+    private static func testProfileOrderingAndPersistence() async throws {
+        let a = BrowserProfile(name: "A")
+        let b = BrowserProfile(name: "B")
+        let c = BrowserProfile(name: "C")
+        let d = BrowserProfile(name: "D")
+        let e = BrowserProfile(name: "E")
+        let initial = [a, b, c, d, e]
+        let allIDs = initial.map(\.id)
+
+        // 全量向下移动（0 -> 3 => B, C, A, D, E）
+        let moveDown = ProfileOrdering.reordering(initial, visibleIDs: allIDs, fromOffsets: IndexSet(integer: 0), toOffset: 3)
+        try check(moveDown.map(\.name) == ["B", "C", "A", "D", "E"], "全量向下拖拽顺序异常：\(moveDown.map(\.name))")
+
+        // 全量向上移动（3 -> 1 => A, D, B, C, E）
+        let moveUp = ProfileOrdering.reordering(initial, visibleIDs: allIDs, fromOffsets: IndexSet(integer: 3), toOffset: 1)
+        try check(moveUp.map(\.name) == ["A", "D", "B", "C", "E"], "全量向上拖拽顺序异常：\(moveUp.map(\.name))")
+
+        // 多选拖拽（[0, 2] -> 5 => B, D, E, A, C）
+        let moveMulti = ProfileOrdering.reordering(initial, visibleIDs: allIDs, fromOffsets: IndexSet([0, 2]), toOffset: 5)
+        try check(moveMulti.map(\.name) == ["B", "D", "E", "A", "C"], "多选拖拽顺序异常：\(moveMulti.map(\.name))")
+
+        // 越界与空偏移应安全回退原顺序
+        let invalidMove = ProfileOrdering.reordering(initial, visibleIDs: allIDs, fromOffsets: IndexSet([99]), toOffset: 0)
+        try check(invalidMove == initial, "越界拖拽应保持原列表不变")
+
+        // 筛选子集 [A, C, E] 内把 E(index 2) 拖到首位(0)，隐藏项 B、D 保持在原槽位不动
+        let filteredMove = ProfileOrdering.reordering(initial, visibleIDs: [a.id, c.id, e.id], fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        try check(filteredMove.map(\.name) == ["E", "B", "A", "D", "C"], "筛选态拖拽不应打乱隐藏项相对位置：\(filteredMove.map(\.name))")
+
+        // 置顶与持久化往返校验
+        let topped = ProfileOrdering.movingToTop(filteredMove, id: d.id)
+        try check(topped.map(\.name) == ["D", "E", "B", "A", "C"], "移到顶部结果异常：\(topped.map(\.name))")
+        try check(ProfileOrdering.movingToTop(topped, id: d.id) == topped, "已在顶部的实例置顶应保持不变")
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("HeadlessHubOrderTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProfileStore(baseDirectoryURL: root)
+        try store.saveProfiles(topped)
+        let reloaded = try store.loadProfiles()
+        try check(reloaded.map(\.id) == topped.map(\.id), "拖拽排序持久化读取后顺序不一致")
     }
 }
 
