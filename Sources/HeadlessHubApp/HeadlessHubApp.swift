@@ -1,3 +1,4 @@
+import HeadlessHubCore
 import SwiftUI
 
 @main
@@ -8,7 +9,7 @@ struct HeadlessHubApp: App {
     var body: some Scene {
         WindowGroup("GhostDeck", id: "main") {
             ContentView(viewModel: appDelegate.viewModel, appDelegate: appDelegate)
-                .frame(minWidth: 960, minHeight: 620)
+                .frame(minWidth: SidebarLayoutMetrics.minWindowWidth, minHeight: SidebarLayoutMetrics.minWindowHeight)
         }
         .defaultSize(width: 1180, height: 760)
         .commands {
@@ -17,6 +18,12 @@ struct HeadlessHubApp: App {
                     .keyboardShortcut("n", modifiers: .command)
                 Button("批量多开") { appDelegate.viewModel.showsBatchCreate = true }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
+            CommandGroup(replacing: .sidebar) {
+                Button(appDelegate.viewModel.isSidebarCollapsed ? "展开侧边栏" : "收起侧边栏为图标栏") {
+                    appDelegate.viewModel.toggleSidebarCollapsed()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
             }
             CommandMenu("实例") {
                 Button("刷新当前网页") {
@@ -51,7 +58,7 @@ struct HeadlessHubApp: App {
                 }
                 .disabled(appDelegate.viewModel.suspendedCount == 0)
                 Divider()
-                Button("搜索实例") { appDelegate.viewModel.focusSearchRequest = UUID() }
+                Button("搜索实例") { appDelegate.viewModel.requestSearchFocus() }
                     .keyboardShortcut("k", modifiers: .command)
                 Button("显示当前浏览器窗口") {
                     if let id = appDelegate.viewModel.selectedID {

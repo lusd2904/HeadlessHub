@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import HeadlessHubCore
 
@@ -149,5 +150,163 @@ struct StartStopButton: View {
             )
         }
         .disabled(viewModel.busyIDs.contains(profile.id) || status == .stopping)
+    }
+}
+
+@MainActor
+struct ProfileAvatarBadge: View {
+    let profile: BrowserProfile
+    let status: InstanceStatus
+    var isSelected: Bool = false
+    var isBusy: Bool = false
+    var size: CGFloat = 28
+
+    private static let palette: [Color] = [
+        Color(red: 0.20, green: 0.48, blue: 0.96),
+        Color(red: 0.36, green: 0.39, blue: 0.92),
+        Color(red: 0.56, green: 0.33, blue: 0.90),
+        Color(red: 0.84, green: 0.27, blue: 0.56),
+        Color(red: 0.86, green: 0.30, blue: 0.28),
+        Color(red: 0.88, green: 0.47, blue: 0.16),
+        Color(red: 0.15, green: 0.64, blue: 0.42),
+        Color(red: 0.08, green: 0.60, blue: 0.58),
+        Color(red: 0.12, green: 0.56, blue: 0.78),
+        Color(red: 0.35, green: 0.45, blue: 0.58)
+    ]
+
+    var body: some View {
+        let index = ProfileBadgeFormatter.colorIndex(for: profile.id, paletteCount: Self.palette.count)
+        let baseColor = Self.palette[index]
+        let isEmphasized = status.isActive || isSelected
+        let cornerRadius = max(6, size * 0.27)
+        let dotSize = max(7, min(11, size * 0.29))
+        let fillColor: Color = {
+            if isEmphasized {
+                return baseColor.opacity(isSelected ? 0.95 : 0.84)
+            } else if status == .suspended {
+                return baseColor.opacity(0.28)
+            } else {
+                return baseColor.opacity(0.16)
+            }
+        }()
+
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(fillColor)
+
+            if isBusy {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(isEmphasized ? .white : baseColor)
+            } else {
+                Text(ProfileBadgeFormatter.monogram(for: profile.name))
+                    .font(.system(size: max(10, size * 0.37), weight: .bold, design: .rounded))
+                    .foregroundStyle(isEmphasized ? Color.white : baseColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 2)
+            }
+
+            if isSelected {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+            } else if status == .error {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.red.opacity(0.6), lineWidth: 1)
+            }
+        }
+        .frame(width: size, height: size)
+        .overlay(alignment: .bottomTrailing) {
+            ZStack {
+                Circle()
+                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .frame(width: dotSize + 3, height: dotSize + 3)
+                Circle()
+                    .fill(status.tint)
+                    .frame(width: dotSize, height: dotSize)
+            }
+            .offset(x: 2, y: 2)
+        }
+    }
+}
+
+@MainActor
+struct SidebarVisualEffectBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = .sidebar
+        nsView.blendingMode = .behindWindow
+        nsView.state = .followsWindowActiveState
+    }
+}
+
+@MainActor
+struct ResizeCursorOverlay: NSViewRepresentable {
+    func makeNSView(context: Context) -> ResizeCursorNSView {
+        ResizeCursorNSView()
+    }
+
+    func updateNSView(_ nsView: ResizeCursorNSView, context: Context) {
+        nsView.window?.invalidateCursorRects(for: nsView)
+    }
+
+    @MainActor
+    final class ResizeCursorNSView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+    }
+}
+
+@MainActor
+struct WindowMinSizeConfigurator: NSViewRepresentable {
+    let minSize: CGSize
+    let onWindowResolved: @MainActor (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> WindowObserverNSView {
+        let view = WindowObserverNSView()
+        view.minSize = minSize
+        view.onWindowResolved = onWindowResolved
+        return view
+    }
+
+    func updateNSView(_ nsView: WindowObserverNSView, context: Context) {
+        nsView.minSize = minSize
+        nsView.onWindowResolved = onWindowResolved
+        nsView.applyIfReady()
+    }
+
+    @MainActor
+    final class WindowObserverNSView: NSView {
+        var minSize: CGSize = .zero
+        var onWindowResolved: (@MainActor (NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            applyIfReady()
+        }
+
+        func applyIfReady() {
+            guard let window else { return }
+            if window.contentMinSize != minSize {
+                window.contentMinSize = minSize
+            }
+            if window.minSize != minSize {
+                window.minSize = minSize
+            }
+            onWindowResolved?(window)
+        }
     }
 }

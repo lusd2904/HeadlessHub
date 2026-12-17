@@ -16,70 +16,71 @@ struct PreviewCanvasView: View {
     var body: some View {
         VStack(spacing: 0) {
             if showsControls {
-                HStack(spacing: 10) {
-                    ViewportPicker(viewport: Binding(
-                        get: { viewModel.pinnedViewports[profile.id] ?? viewModel.screenshotViewports[profile.id] ?? profile.viewport },
-                        set: { viewport in Task { await viewModel.setViewport(profile.id, viewport: viewport) } }
-                    ))
-                    .frame(width: 200)
-                    .disabled(!isRunning)
-                    if isPinnedViewport {
-                        Button("自适应窗口") { Task { await viewModel.resetAutoViewport(profile.id) } }
-                            .disabled(!isRunning)
-                    }
-                    Picker("帧率上限", selection: Binding(
-                        get: { viewModel.targetStreamFPS },
-                        set: { fps in Task { await viewModel.setTargetStreamFPS(fps) } }
-                    )) {
-                        Text("60 FPS").tag(60)
-                        Text("30 FPS").tag(30)
-                        Text("15 FPS").tag(15)
-                    }
-                    .frame(width: 155)
-                    Button {
-                        Task { await viewModel.toggleGPUAcceleration(profile.id) }
-                    } label: {
-                        Label(profile.disableGPU ? "软件渲染" : "Metal GPU", systemImage: profile.disableGPU ? "cpu" : "bolt.fill")
-                            .font(.caption)
-                            .foregroundStyle(profile.disableGPU ? Color.secondary : Color.green)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(viewModel.busyIDs.contains(profile.id))
-                    .help("点击切换 GPU 硬件加速（运行中的实例将自动重启生效）")
-                    Button {
-                        Task { await viewModel.toggleHeadlessMode(profile.id) }
-                    } label: {
-                        Label(profile.headless ? "无头" : "桌面窗口", systemImage: profile.headless ? "eye.slash" : "macwindow")
-                            .font(.caption)
-                            .foregroundStyle(profile.headless ? Color.secondary : Color.blue)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(viewModel.busyIDs.contains(profile.id))
-                    .help("点击在桌面窗口与无头模式之间切换（运行中的实例将自动重启生效）")
-                    if !profile.headless && isRunning {
-                        Button { viewModel.focusBrowserWindow(profile.id) } label: {
-                            Label("显示窗口", systemImage: "macwindow")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ViewportPicker(viewport: Binding(
+                            get: { viewModel.pinnedViewports[profile.id] ?? viewModel.screenshotViewports[profile.id] ?? profile.viewport },
+                            set: { viewport in Task { await viewModel.setViewport(profile.id, viewport: viewport) } }
+                        ))
+                        .frame(width: 200)
+                        .disabled(!isRunning)
+                        if isPinnedViewport {
+                            Button("自适应窗口") { Task { await viewModel.resetAutoViewport(profile.id) } }
+                                .disabled(!isRunning)
+                        }
+                        Picker("帧率上限", selection: Binding(
+                            get: { viewModel.targetStreamFPS },
+                            set: { fps in Task { await viewModel.setTargetStreamFPS(fps) } }
+                        )) {
+                            Text("60 FPS").tag(60)
+                            Text("30 FPS").tag(30)
+                            Text("15 FPS").tag(15)
+                        }
+                        .frame(width: 155)
+                        Button {
+                            Task { await viewModel.toggleGPUAcceleration(profile.id) }
+                        } label: {
+                            Label(profile.disableGPU ? "软件渲染" : "Metal GPU", systemImage: profile.disableGPU ? "cpu" : "bolt.fill")
                                 .font(.caption)
+                                .foregroundStyle(profile.disableGPU ? Color.secondary : Color.green)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .help("前置显示此实例的桌面浏览器窗口")
+                        .disabled(viewModel.busyIDs.contains(profile.id))
+                        .help("点击切换 GPU 硬件加速（运行中的实例将自动重启生效）")
+                        Button {
+                            Task { await viewModel.toggleHeadlessMode(profile.id) }
+                        } label: {
+                            Label(profile.headless ? "无头" : "桌面窗口", systemImage: profile.headless ? "eye.slash" : "macwindow")
+                                .font(.caption)
+                                .foregroundStyle(profile.headless ? Color.secondary : Color.blue)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(viewModel.busyIDs.contains(profile.id))
+                        .help("点击在桌面窗口与无头模式之间切换（运行中的实例将自动重启生效）")
+                        if !profile.headless && isRunning {
+                            Button { viewModel.focusBrowserWindow(profile.id) } label: {
+                                Label("显示窗口", systemImage: "macwindow")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("前置显示此实例的桌面浏览器窗口")
+                        }
+                        if let fps = viewModel.liveFPS[profile.id], isRunning {
+                            Text("实时 \(fps) FPS")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Button { Task { await viewModel.capture(profile.id) } } label: { Label("抓图", systemImage: "camera") }
+                            .disabled(!isRunning)
+                        Button { viewModel.exportScreenshot(profile.id) } label: { Label("导出 PNG", systemImage: "square.and.arrow.up") }
+                            .disabled(!isRunning && viewModel.screenshotData[profile.id] == nil)
                     }
-                    if let fps = viewModel.liveFPS[profile.id], isRunning {
-                        Text("实时 \(fps) FPS")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Button { Task { await viewModel.capture(profile.id) } } label: { Label("抓图", systemImage: "camera") }
-                        .disabled(!isRunning)
-                    Button { viewModel.exportScreenshot(profile.id) } label: { Label("导出 PNG", systemImage: "square.and.arrow.up") }
-                        .disabled(!isRunning && viewModel.screenshotData[profile.id] == nil)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 8)
                 Divider()
             }
             GeometryReader { geometry in

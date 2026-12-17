@@ -60,6 +60,8 @@ final class AppViewModel {
     var downloads: [DownloadItem] = []
     var showsDownloadsPopover = false
     var suspendedSnapshots: [UUID: SuspendedInstanceSnapshot] = [:]
+    var isSidebarCollapsed = false
+    var sidebarWidth = SidebarLayoutMetrics.defaultExpandedWidth
     @ObservationIgnored let embeddedBrowserManager = EmbeddedBrowserManager()
     var dockerBaseURL = "http://127.0.0.1:18787" {
         didSet {
@@ -103,11 +105,25 @@ final class AppViewModel {
     @ObservationIgnored private var lastCheckpointDate = Date.distantPast
     @ObservationIgnored private var isTerminating = false
 
+    private static let sidebarCollapsedKey = "ghostdeck.sidebar.collapsed"
+    private static let sidebarWidthKey = "ghostdeck.sidebar.width"
+
     init(engineDetector: any EngineDetecting, profileStore: any ProfileStoring, processManager: any BrowserProcessManaging, cdpClient: any CDPClientProtocol) {
         self.engineDetector = engineDetector
         self.profileStore = profileStore
         self.processManager = processManager
         self.cdpClient = cdpClient
+        let defaults = UserDefaults.standard
+        self.isSidebarCollapsed = defaults.bool(forKey: Self.sidebarCollapsedKey)
+        if defaults.object(forKey: Self.sidebarWidthKey) != nil {
+            let savedWidth = defaults.double(forKey: Self.sidebarWidthKey)
+            self.sidebarWidth = min(
+                max(savedWidth, SidebarLayoutMetrics.minExpandedWidth),
+                SidebarLayoutMetrics.maxExpandedWidth
+            )
+        } else {
+            self.sidebarWidth = SidebarLayoutMetrics.defaultExpandedWidth
+        }
         self.embeddedBrowserManager.onSessionChange = { [weak self] profileID, runtime in
             guard let self else { return }
             self.runtimes[profileID] = runtime
@@ -305,6 +321,17 @@ final class AppViewModel {
             fromOffsets: fromOffsets,
             toOffset: toOffset
         )
+        commitProfileOrder(next)
+    }
+    func moveProfileToTop(_ id: UUID) {
+        let next = ProfileOrdering.movingToTop(profiles, id: id)
+        commitProfileOrder(next)
+    }
+    func moveProfile(draggedID: UUID, toTargetID targetID: UUID) {
+        let next = ProfileOrdering.moving(profiles, draggedID: draggedID, toTargetID: targetID)
+        commitProfileOrder(next)
+    }
+    private func commitProfileOrder(_ next: [BrowserProfile]) {
         guard next != profiles else { return }
         do {
             try profileStore.saveProfiles(next)
@@ -313,15 +340,28 @@ final class AppViewModel {
             report(error)
         }
     }
-    func moveProfileToTop(_ id: UUID) {
-        let next = ProfileOrdering.movingToTop(profiles, id: id)
-        guard next != profiles else { return }
-        do {
-            try profileStore.saveProfiles(next)
-            profiles = next
-        } catch {
-            report(error)
+    func setSidebarCollapsed(_ collapsed: Bool) {
+        guard isSidebarCollapsed != collapsed else { return }
+        isSidebarCollapsed = collapsed
+        UserDefaults.standard.set(collapsed, forKey: Self.sidebarCollapsedKey)
+    }
+    func setSidebarWidth(_ width: Double) {
+        let clamped = min(
+            max(width, SidebarLayoutMetrics.minExpandedWidth),
+            SidebarLayoutMetrics.maxExpandedWidth
+        )
+        guard clamped != sidebarWidth else { return }
+        sidebarWidth = clamped
+        UserDefaults.standard.set(clamped, forKey: Self.sidebarWidthKey)
+    }
+    func toggleSidebarCollapsed() {
+        setSidebarCollapsed(!isSidebarCollapsed)
+    }
+    func requestSearchFocus() {
+        if isSidebarCollapsed {
+            setSidebarCollapsed(false)
         }
+        focusSearchRequest = UUID()
     }
     func delete(_ profile: BrowserProfile, removeData: Bool) async {
         guard !busyIDs.contains(profile.id) else { return }

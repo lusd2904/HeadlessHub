@@ -28,14 +28,14 @@ struct DockerNodeView: View {
             Divider()
             if viewModel.dockerIsOnline {
                 HSplitView {
-                    instanceList.frame(minWidth: 220, idealWidth: 250, maxWidth: 340)
+                    instanceList.frame(minWidth: 150, idealWidth: 230, maxWidth: 340)
                     if let instance = selectedInstance {
                         DockerInstanceWorkbench(viewModel: viewModel, instance: instance)
                             .id(viewModel.dockerBaseURL + "/" + instance.id)
-                            .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ContentUnavailableView("选择容器实例", systemImage: "shippingbox", description: Text("从左侧选择实例，或批量创建新的浏览器。"))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
             } else {
@@ -74,19 +74,20 @@ struct DockerNodeView: View {
                     catch { viewModel.dockerError = error.localizedDescription }
                 }
             }
-            HStack {
-                Circle().fill(viewModel.dockerIsOnline ? Color.green : Color.secondary).frame(width: 8, height: 8)
-                Text(viewModel.dockerIsOnline ? "容器在线 · 运行 \(viewModel.dockerHealth?.runningCount ?? 0) / 共 \(viewModel.dockerHealth?.totalCount ?? 0)" : "容器离线")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let version = viewModel.dockerHealth?.chromiumVersion { Text(version).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                if viewModel.dockerBusy { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("批量多开", systemImage: "square.grid.2x2") { showsBatch = true }
-                    .buttonStyle(.borderedProminent).disabled(!viewModel.dockerIsOnline || viewModel.dockerBusy)
-                Button("全部启动", systemImage: "play.circle") { Task { await viewModel.startAllDockerInstances() } }
-                    .disabled(!viewModel.dockerIsOnline || viewModel.dockerBusy || viewModel.dockerInstances.isEmpty)
-                Button("全部停止", systemImage: "stop.circle") { Task { await viewModel.stopAllDockerInstances() } }
-                    .disabled(!viewModel.dockerIsOnline || viewModel.dockerBusy || !viewModel.dockerInstances.contains(where: \.isActive))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    Circle().fill(viewModel.dockerIsOnline ? Color.green : Color.secondary).frame(width: 8, height: 8)
+                    Text(viewModel.dockerIsOnline ? "容器在线 · 运行 \(viewModel.dockerHealth?.runningCount ?? 0) / 共 \(viewModel.dockerHealth?.totalCount ?? 0)" : "容器离线")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let version = viewModel.dockerHealth?.chromiumVersion { Text(version).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if viewModel.dockerBusy { ProgressView().controlSize(.small) }
+                    Button("批量多开", systemImage: "square.grid.2x2") { showsBatch = true }
+                        .buttonStyle(.borderedProminent).disabled(!viewModel.dockerIsOnline || viewModel.dockerBusy)
+                    Button("全部启动", systemImage: "play.circle") { Task { await viewModel.startAllDockerInstances() } }
+                        .disabled(!viewModel.dockerIsOnline || viewModel.dockerBusy || viewModel.dockerInstances.isEmpty)
+                    Button("全部停止", systemImage: "stop.circle") { Task { await viewModel.stopAllDockerInstances() } }
+                        .disabled(!viewModel.dockerIsOnline || viewModel.dockerBusy || !viewModel.dockerInstances.contains(where: \.isActive))
+                }
             }
         }.padding(14)
     }

@@ -68,69 +68,72 @@ struct InstanceDetailView: View {
         let engine = viewModel.engine(for: profile)
         let isEmbedded = viewModel.isEmbedded(profile)
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                StatusBadge(status: runtime.status)
-                Text(engine?.name ?? "未配置引擎").font(.headline)
-                Text(engine?.version ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                if isEmbedded {
-                    Label("内置隔离内核", systemImage: "checkmark.shield.fill")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.green.opacity(0.12), in: Capsule())
-                } else {
-                    Button {
-                        Task { await viewModel.toggleGPUAcceleration(profile.id) }
-                    } label: {
-                        Label(profile.disableGPU ? "软件渲染" : "Metal GPU", systemImage: profile.disableGPU ? "cpu" : "bolt.fill")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    StatusBadge(status: runtime.status)
+                    Text(engine?.name ?? "未配置引擎").font(.headline)
+                    Text(engine?.version ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if isEmbedded {
+                        Label("内置隔离内核", systemImage: "checkmark.shield.fill")
                             .font(.caption)
-                            .foregroundStyle(profile.disableGPU ? Color.secondary : Color.green)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(viewModel.busyIDs.contains(profile.id))
-                    .help("点击切换 GPU 硬件加速（运行中的实例将自动重启生效）")
-                    Button {
-                        Task { await viewModel.toggleHeadlessMode(profile.id) }
-                    } label: {
-                        Label(profile.headless ? "无头模式" : "桌面窗口", systemImage: profile.headless ? "eye.slash" : "macwindow")
-                            .font(.caption)
-                            .foregroundStyle(profile.headless ? Color.secondary : Color.blue)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(viewModel.busyIDs.contains(profile.id))
-                    .help("点击切换桌面窗口与无头模式（运行中的实例将自动重启生效）")
-                }
-                Spacer()
-                StartStopButton(viewModel: viewModel, profile: profile)
-                if runtime.status == .running {
-                    Button { Task { await viewModel.suspend(profile.id) } } label: { Label("挂起", systemImage: "pause.circle") }
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.green.opacity(0.12), in: Capsule())
+                    } else {
+                        Button {
+                            Task { await viewModel.toggleGPUAcceleration(profile.id) }
+                        } label: {
+                            Label(profile.disableGPU ? "软件渲染" : "Metal GPU", systemImage: profile.disableGPU ? "cpu" : "bolt.fill")
+                                .font(.caption)
+                                .foregroundStyle(profile.disableGPU ? Color.secondary : Color.green)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .disabled(viewModel.busyIDs.contains(profile.id))
-                        .help("保存标签页与会话登录态并释放内存")
+                        .help("点击切换 GPU 硬件加速（运行中的实例将自动重启生效）")
+                        Button {
+                            Task { await viewModel.toggleHeadlessMode(profile.id) }
+                        } label: {
+                            Label(profile.headless ? "无头模式" : "桌面窗口", systemImage: profile.headless ? "eye.slash" : "macwindow")
+                                .font(.caption)
+                                .foregroundStyle(profile.headless ? Color.secondary : Color.blue)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(viewModel.busyIDs.contains(profile.id))
+                        .help("点击切换桌面窗口与无头模式（运行中的实例将自动重启生效）")
+                    }
+                    StartStopButton(viewModel: viewModel, profile: profile)
+                    if runtime.status == .running {
+                        Button { Task { await viewModel.suspend(profile.id) } } label: { Label("挂起", systemImage: "pause.circle") }
+                            .disabled(viewModel.busyIDs.contains(profile.id))
+                            .help("保存标签页与会话登录态并释放内存")
+                    }
+                    Button { Task { await viewModel.start(profile, restart: true) } } label: { Label("重启", systemImage: "arrow.clockwise") }
+                        .disabled(viewModel.busyIDs.contains(profile.id))
+                    Button { viewModel.editorProfile = profile } label: { Label("编辑", systemImage: "slider.horizontal.3") }
                 }
-                Button { Task { await viewModel.start(profile, restart: true) } } label: { Label("重启", systemImage: "arrow.clockwise") }
-                    .disabled(viewModel.busyIDs.contains(profile.id))
-                Button { viewModel.editorProfile = profile } label: { Label("编辑", systemImage: "slider.horizontal.3") }
             }
             if isEmbedded {
-                HStack(spacing: 14) {
-                    Text("存储模式：\(profile.dataDirMode.displayName)")
-                    if let proxy = profile.proxyServer, !proxy.isEmpty { Text("代理：\(proxy)") }
-                    Spacer()
-                    Button("清空站点数据") { Task { await viewModel.clearEmbeddedData(profile.id) } }
-                        .disabled(viewModel.busyIDs.contains(profile.id))
-                }.font(.caption.monospaced()).foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        Text("存储模式：\(profile.dataDirMode.displayName)")
+                        if let proxy = profile.proxyServer, !proxy.isEmpty { Text("代理：\(proxy)") }
+                        Button("清空站点数据") { Task { await viewModel.clearEmbeddedData(profile.id) } }
+                            .disabled(viewModel.busyIDs.contains(profile.id))
+                    }.font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
             } else {
-                HStack(spacing: 14) {
-                    Text("PID \(runtime.pid.map(String.init) ?? "—")")
-                    Text("端口 \(runtime.debugPort.map(String.init) ?? "—")")
-                    Text(String(format: "内存 %.0f MB", runtime.metrics?.memoryMB ?? 0))
-                    Text(String(format: "CPU %.1f%%", runtime.metrics?.cpuPercent ?? 0))
-                    Spacer()
-                    Button("复制 Playwright 代码") { viewModel.copy(viewModel.playwrightCode(profile.id)) }.disabled(viewModel.endpoint(profile.id).isEmpty)
-                }.font(.caption.monospaced()).foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        Text("PID \(runtime.pid.map(String.init) ?? "—")")
+                        Text("端口 \(runtime.debugPort.map(String.init) ?? "—")")
+                        Text(String(format: "内存 %.0f MB", runtime.metrics?.memoryMB ?? 0))
+                        Text(String(format: "CPU %.1f%%", runtime.metrics?.cpuPercent ?? 0))
+                        Button("复制 Playwright 代码") { viewModel.copy(viewModel.playwrightCode(profile.id)) }.disabled(viewModel.endpoint(profile.id).isEmpty)
+                    }.font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
             }
             if let error = runtime.lastError { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
         }.padding(16)
@@ -148,7 +151,11 @@ struct InstanceDetailView: View {
                 .disabled(!isRunning || (isEmbedded && !embeddedState.canGoForward))
             Group {
                 Button { Task { await viewModel.reload(profile.id) } } label: { Image(systemName: "arrow.clockwise") }.help("刷新页面")
-                TextField("输入网址并按回车", text: $address).font(.system(.body, design: .monospaced)).textFieldStyle(.roundedBorder).focused($addressFocused)
+                TextField("输入网址并按回车", text: $address)
+                    .font(.system(.body, design: .monospaced))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 40, maxWidth: .infinity)
+                    .focused($addressFocused)
                     .onSubmit { Task { await viewModel.navigate(profile.id, to: address) } }
                 if !isEmbedded {
                     if !profile.headless {

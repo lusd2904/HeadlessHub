@@ -17,7 +17,8 @@ struct HeadlessHubSelfTest {
             ("真实多无头浏览器并发端到端", testMultiHeadlessE2E),
             ("会话挂起快照、Cookie 快照与新版设置向后兼容", testSessionSnapshotAndSettingsCompat),
             ("无头 Chromium 本地下载直存与脱离重连验证", testChromiumDownloadAndDetachReattach),
-            ("实例拖拽排序与置顶持久化", testProfileOrderingAndPersistence)
+            ("实例拖拽排序与置顶持久化", testProfileOrderingAndPersistence),
+            ("侧栏伸缩布局计算与实例微缩徽章格式化", testSidebarLayoutAndProfileBadgeFormatter)
         ]
         var passed = 0
         print("HeadlessHub 自测开始（共 \(tests.count) 组）")
@@ -490,6 +491,107 @@ struct HeadlessHubSelfTest {
         try store.saveProfiles(topped)
         let reloaded = try store.loadProfiles()
         try check(reloaded.map(\.id) == topped.map(\.id), "拖拽排序持久化读取后顺序不一致")
+    }
+
+    private static func testSidebarLayoutAndProfileBadgeFormatter() async throws {
+        // 1. resolveDisplayState：收起态、正常夹紧与极窄自动折叠
+        try check(
+            SidebarLayoutMetrics.resolveDisplayState(preferredWidth: 240, isCollapsed: true, containerWidth: 1180)
+                == SidebarLayoutMetrics.DisplayState(isShowingRail: true, width: 64),
+            "手动收起态应显示 64pt 图标栏"
+        )
+        try check(
+            SidebarLayoutMetrics.resolveDisplayState(preferredWidth: 100, isCollapsed: false, containerWidth: 1000)
+                == SidebarLayoutMetrics.DisplayState(isShowingRail: false, width: 156),
+            "展开态最小宽度应夹紧至 156pt"
+        )
+        try check(
+            SidebarLayoutMetrics.resolveDisplayState(preferredWidth: 600, isCollapsed: false, containerWidth: 1000)
+                == SidebarLayoutMetrics.DisplayState(isShowingRail: false, width: 460),
+            "展开态最大宽度应夹紧至 460pt"
+        )
+        try check(
+            SidebarLayoutMetrics.resolveDisplayState(preferredWidth: 320, isCollapsed: false, containerWidth: 460)
+                == SidebarLayoutMetrics.DisplayState(isShowingRail: false, width: 240),
+            "容器较窄时展开宽度应受 minDetailWidth(220) 限制"
+        )
+        try check(
+            SidebarLayoutMetrics.resolveDisplayState(preferredWidth: 240, isCollapsed: false, containerWidth: 340)
+                == SidebarLayoutMetrics.DisplayState(isShowingRail: true, width: 64),
+            "窗口缩窄到 340pt 时应自动切换为图标栏"
+        )
+        try check(
+            SidebarLayoutMetrics.resolveDisplayState(preferredWidth: 240, isCollapsed: false, containerWidth: 360)
+                == SidebarLayoutMetrics.DisplayState(isShowingRail: true, width: 64),
+            "窗口缩窄到 360pt 时应自动切换为图标栏"
+        )
+        try check(
+            SidebarLayoutMetrics.resolveDisplayState(preferredWidth: 240, isCollapsed: false, containerWidth: 380)
+                == SidebarLayoutMetrics.DisplayState(isShowingRail: false, width: 160),
+            "窗口宽 380pt 时应保留 160pt 侧栏与 220pt 详情区"
+        )
+
+        // 2. dragUpdate：向左吸附收起、图标栏向右拖出展开、右拖夹紧
+        try check(
+            SidebarLayoutMetrics.dragUpdate(startWidth: 240, deltaX: -130, containerWidth: 1000)
+                == SidebarLayoutMetrics.DragResult(isCollapsed: true, width: 64),
+            "向左拖动超过收起阈值 116pt 时应吸附折叠为图标栏"
+        )
+        try check(
+            SidebarLayoutMetrics.dragUpdate(startWidth: 240, deltaX: -110, containerWidth: 1000)
+                == SidebarLayoutMetrics.DragResult(isCollapsed: false, width: 156),
+            "未达收起阈值时应保持在最小展开宽度 156pt"
+        )
+        try check(
+            SidebarLayoutMetrics.dragUpdate(startWidth: 64, deltaX: 40, containerWidth: 1000)
+                == SidebarLayoutMetrics.DragResult(isCollapsed: true, width: 64),
+            "图标栏右拖不足 116pt 时应保持折叠"
+        )
+        try check(
+            SidebarLayoutMetrics.dragUpdate(startWidth: 64, deltaX: 60, containerWidth: 1000)
+                == SidebarLayoutMetrics.DragResult(isCollapsed: false, width: 156),
+            "图标栏右拖越过 116pt 时应自动展开为侧栏"
+        )
+        try check(
+            SidebarLayoutMetrics.dragUpdate(startWidth: 240, deltaX: 300, containerWidth: 1000)
+                == SidebarLayoutMetrics.DragResult(isCollapsed: false, width: 460),
+            "向右过度拖动应夹紧在最大允许宽度"
+        )
+
+        // 3. ProfileBadgeFormatter：微缩字标、短标签、域名与稳定色号
+        try check(ProfileBadgeFormatter.monogram(for: "rowan.hale@luapi.top") == "RH", "邮箱点分隔 monogram 异常")
+        try check(ProfileBadgeFormatter.monogram(for: "hark1@luapi.top") == "H1", "字母+短数字后缀 monogram 异常")
+        try check(ProfileBadgeFormatter.monogram(for: "lustone1122@gmail.com") == "LU", "长数字后缀 monogram 异常")
+        try check(ProfileBadgeFormatter.monogram(for: "苹果账户") == "苹果", "中文名称 monogram 异常")
+        try check(ProfileBadgeFormatter.monogram(for: "账号 10") == "账10", "空格+数字后缀 monogram 异常")
+        try check(ProfileBadgeFormatter.monogram(for: "   ") == "?", "空白名称应回退问号")
+
+        try check(ProfileBadgeFormatter.shortLabel(for: " rowan.hale@luapi.top ") == "rowan.hale", "shortLabel 截取邮箱前缀异常")
+        try check(ProfileBadgeFormatter.shortLabel(for: " 苹果账户 ") == "苹果账户", "shortLabel 保留普通名称异常")
+        try check(ProfileBadgeFormatter.hostLabel(for: "https://www.hark.com/chat") == "hark.com", "hostLabel 去除 www 异常")
+        try check(ProfileBadgeFormatter.hostLabel(for: "about:blank") == "", "about:blank hostLabel 应为空")
+
+        let fixedID = UUID(uuidString: "11223344-5566-7788-99AA-BBCCDDEEFF00")!
+        let idx1 = ProfileBadgeFormatter.colorIndex(for: fixedID, paletteCount: 10)
+        let idx2 = ProfileBadgeFormatter.colorIndex(for: fixedID, paletteCount: 10)
+        try check(idx1 == idx2 && (0..<10).contains(idx1), "确定性 FNV-1a 色号计算不稳定或越界")
+        try check(ProfileBadgeFormatter.colorIndex(for: fixedID, paletteCount: 0) == 0, "空色板应安全返回 0")
+
+        // 4. ProfileOrdering.moving：前移、后移与非法回退
+        let p1 = BrowserProfile(name: "P1")
+        let p2 = BrowserProfile(name: "P2")
+        let p3 = BrowserProfile(name: "P3")
+        let p4 = BrowserProfile(name: "P4")
+        let base = [p1, p2, p3, p4]
+
+        let forward = ProfileOrdering.moving(base, draggedID: p1.id, toTargetID: p3.id)
+        try check(forward.map(\.name) == ["P2", "P3", "P1", "P4"], "图标栏向后拖拽排序异常：\(forward.map(\.name))")
+
+        let backward = ProfileOrdering.moving(base, draggedID: p4.id, toTargetID: p2.id)
+        try check(backward.map(\.name) == ["P1", "P4", "P2", "P3"], "图标栏向前拖拽排序异常：\(backward.map(\.name))")
+
+        try check(ProfileOrdering.moving(base, draggedID: p2.id, toTargetID: p2.id) == base, "同项拖拽应保持不变")
+        try check(ProfileOrdering.moving(base, draggedID: UUID(), toTargetID: p2.id) == base, "未知 ID 拖拽应保持不变")
     }
 }
 

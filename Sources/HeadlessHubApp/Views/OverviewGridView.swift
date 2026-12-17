@@ -8,30 +8,24 @@ struct OverviewGridView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), spacing: 12)], spacing: 12) {
                     stat("总实例数", value: "\(viewModel.profiles.count)", icon: "square.stack.3d.up", color: .blue)
                     stat("运行中", value: "\(viewModel.runningCount)", icon: "play.circle", color: .green)
                     stat("已挂起", value: "\(viewModel.suspendedCount)", icon: "pause.circle", color: .indigo)
                     stat("总内存占用", value: String(format: "%.0f MB", viewModel.totalMemoryMB), icon: "memorychip", color: .purple)
                     stat("已探测引擎", value: "\(viewModel.engines.count)", icon: "shippingbox", color: .orange)
                 }
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("浏览器工作空间").font(.title2.bold())
-                        Text("全部内置于本客户端，零外部窗口弹窗；每个实例独立 Cookie、登录态与代理，支持同屏多开。").foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        overviewHeaderTitle
+                        Spacer(minLength: 12)
+                        overviewHeaderControls
                     }
-                    Spacer()
-                    Picker("显示方式", selection: $viewModel.overviewLiveGrid) {
-                        Text("总览卡片").tag(false)
-                        Text("同屏多开").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 180)
-                    if !viewModel.overviewLiveGrid {
-                        Toggle("自动刷新", isOn: $viewModel.overviewAutoRefresh).toggleStyle(.switch).controlSize(.small)
-                        Button { Task { await viewModel.refreshAllScreenshots() } } label: { Label("刷新全部画面", systemImage: "arrow.clockwise") }
-                            .disabled(viewModel.runningCount == 0)
+                    VStack(alignment: .leading, spacing: 10) {
+                        overviewHeaderTitle
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            overviewHeaderControls
+                        }
                     }
                 }
                 if viewModel.profiles.isEmpty {
@@ -75,14 +69,14 @@ struct OverviewGridView: View {
                             Button("全部启动") { Task { await viewModel.startAll() } }.buttonStyle(.borderedProminent)
                         }.frame(minHeight: 330)
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 480), spacing: 14)], spacing: 14) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
                             ForEach(liveProfiles) { profile in
                                 OverviewLiveCard(viewModel: viewModel, profile: profile)
                             }
                         }
                     }
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 16)], spacing: 16) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 16)], spacing: 16) {
                         ForEach(viewModel.filteredProfiles) { profile in
                             OverviewInstanceCard(viewModel: viewModel, profile: profile)
                         }
@@ -91,6 +85,36 @@ struct OverviewGridView: View {
             }.padding(24)
         }.background(Color(nsColor: .windowBackgroundColor))
     }
+
+    private var overviewHeaderTitle: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("浏览器工作空间").font(.title2.bold())
+            Text("全部内置于本客户端，零外部窗口弹窗；每个实例独立 Cookie、登录态与代理，支持同屏多开。")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var overviewHeaderControls: some View {
+        HStack(spacing: 10) {
+            Picker("显示方式", selection: $viewModel.overviewLiveGrid) {
+                Text("总览卡片").tag(false)
+                Text("同屏多开").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 180)
+            if !viewModel.overviewLiveGrid {
+                Toggle("自动刷新", isOn: $viewModel.overviewAutoRefresh)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                Button { Task { await viewModel.refreshAllScreenshots() } } label: {
+                    Label("刷新全部画面", systemImage: "arrow.clockwise")
+                }
+                .disabled(viewModel.runningCount == 0)
+            }
+        }
+    }
+
     private func stat(_ title: String, value: String, icon: String, color: Color) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon).font(.title2).foregroundStyle(color)

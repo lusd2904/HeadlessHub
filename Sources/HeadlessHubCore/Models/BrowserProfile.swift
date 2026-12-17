@@ -128,4 +128,16 @@ public enum ProfileOrdering {
         next.insert(target, at: 0)
         return next
     }
+
+    public static func moving(_ profiles: [BrowserProfile], draggedID: UUID, toTargetID targetID: UUID) -> [BrowserProfile] {
+        guard draggedID != targetID,
+              let sourceIndex = profiles.firstIndex(where: { $0.id == draggedID }),
+              let targetIndex = profiles.firstIndex(where: { $0.id == targetID }) else {
+            return profiles
+        }
+        var next = profiles
+        let item = next.remove(at: sourceIndex)
+        next.insert(item, at: targetIndex)
+        return next
+    }
 }
