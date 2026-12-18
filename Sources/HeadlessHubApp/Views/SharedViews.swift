@@ -160,6 +160,7 @@ struct ProfileAvatarBadge: View {
     var isSelected: Bool = false
     var isBusy: Bool = false
     var size: CGFloat = 28
+    var accentColor: Color = .accentColor
 
     private static let palette: [Color] = [
         Color(red: 0.20, green: 0.48, blue: 0.96),
@@ -209,7 +210,7 @@ struct ProfileAvatarBadge: View {
 
             if isSelected {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                    .strokeBorder(accentColor, lineWidth: 1.5)
             } else if status == .error {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Color.red.opacity(0.6), lineWidth: 1)

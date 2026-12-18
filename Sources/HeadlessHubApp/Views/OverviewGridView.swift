@@ -5,7 +5,14 @@ import HeadlessHubCore
 @MainActor
 struct OverviewGridView: View {
     @Bindable var viewModel: AppViewModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var theme: ResolvedAppTheme {
+        ResolvedAppTheme(settings: viewModel.settings, systemColorScheme: colorScheme)
+    }
+
     var body: some View {
+        let resolvedTheme = theme
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), spacing: 12)], spacing: 12) {
@@ -71,19 +78,19 @@ struct OverviewGridView: View {
                     } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
                             ForEach(liveProfiles) { profile in
-                                OverviewLiveCard(viewModel: viewModel, profile: profile)
+                                OverviewLiveCard(viewModel: viewModel, profile: profile, cardBorder: resolvedTheme.cardBorder)
                             }
                         }
                     }
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 16)], spacing: 16) {
                         ForEach(viewModel.filteredProfiles) { profile in
-                            OverviewInstanceCard(viewModel: viewModel, profile: profile)
+                            OverviewInstanceCard(viewModel: viewModel, profile: profile, cardBorder: resolvedTheme.cardBorder)
                         }
                     }
                 }
             }.padding(24)
-        }.background(Color(nsColor: .windowBackgroundColor))
+        }.background(ThemedWorkspaceBackground(theme: resolvedTheme))
     }
 
     private var overviewHeaderTitle: some View {
@@ -124,6 +131,7 @@ struct OverviewGridView: View {
             }
             Spacer(minLength: 0)
         }.padding(16).frame(maxWidth: .infinity).background(.background, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.cardBorder))
     }
 }
 
@@ -131,6 +139,7 @@ struct OverviewGridView: View {
 private struct OverviewLiveCard: View {
     let viewModel: AppViewModel
     let profile: BrowserProfile
+    let cardBorder: Color
 
     var body: some View {
         let state = viewModel.embeddedTabState(profile.id)
@@ -155,7 +164,7 @@ private struct OverviewLiveCard: View {
         }
         .background(.background, in: RoundedRectangle(cornerRadius: 12))
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(cardBorder))
     }
 }
 
@@ -163,6 +172,7 @@ private struct OverviewLiveCard: View {
 private struct OverviewInstanceCard: View {
     let viewModel: AppViewModel
     let profile: BrowserProfile
+    let cardBorder: Color
     var body: some View {
         let runtime = viewModel.runtime(profile.id)
         let isEmbedded = viewModel.isEmbedded(profile)
@@ -248,7 +258,7 @@ private struct OverviewInstanceCard: View {
             }.padding(14)
         }.background(.background, in: RoundedRectangle(cornerRadius: 12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(cardBorder))
             .contextMenu { InstanceContextMenu(viewModel: viewModel, profile: profile) }
     }
 }

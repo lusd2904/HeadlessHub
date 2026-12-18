@@ -59,6 +59,7 @@ final class AppViewModel {
     var embeddedNavRevision = 0
     var downloads: [DownloadItem] = []
     var showsDownloadsPopover = false
+    var showsThemePopover = false
     var suspendedSnapshots: [UUID: SuspendedInstanceSnapshot] = [:]
     var isSidebarCollapsed = false
     var sidebarWidth = SidebarLayoutMetrics.defaultExpandedWidth
@@ -107,6 +108,9 @@ final class AppViewModel {
 
     private static let sidebarCollapsedKey = "ghostdeck.sidebar.collapsed"
     private static let sidebarWidthKey = "ghostdeck.sidebar.width"
+    private static let themeSkinKey = "ghostdeck.theme.skin"
+    private static let themeAppearanceKey = "ghostdeck.theme.appearance"
+    private static let themeCustomHexKey = "ghostdeck.theme.customHex"
 
     init(engineDetector: any EngineDetecting, profileStore: any ProfileStoring, processManager: any BrowserProcessManaging, cdpClient: any CDPClientProtocol) {
         self.engineDetector = engineDetector
@@ -114,6 +118,17 @@ final class AppViewModel {
         self.processManager = processManager
         self.cdpClient = cdpClient
         let defaults = UserDefaults.standard
+        if let rawSkin = defaults.string(forKey: Self.themeSkinKey),
+           let skin = AppSkin(rawValue: rawSkin) {
+            self.settings.skin = skin
+        }
+        if let rawAppearance = defaults.string(forKey: Self.themeAppearanceKey),
+           let mode = AppAppearanceMode(rawValue: rawAppearance) {
+            self.settings.appearanceMode = mode
+        }
+        if let normalizedHex = SkinHexColor.normalizedHex(defaults.string(forKey: Self.themeCustomHexKey)) {
+            self.settings.customSkinHex = normalizedHex
+        }
         self.isSidebarCollapsed = defaults.bool(forKey: Self.sidebarCollapsedKey)
         if defaults.object(forKey: Self.sidebarWidthKey) != nil {
             let savedWidth = defaults.double(forKey: Self.sidebarWidthKey)
@@ -196,7 +211,13 @@ final class AppViewModel {
         Task { [weak self] in await self?.refreshDocker(silently: true) }
         isLoading = true
         defer { isLoading = false }
-        do { settings = try profileStore.loadSettings() } catch { report(error) }
+        do {
+            settings = try profileStore.loadSettings()
+            syncThemeDefaults(from: settings)
+            applySystemAppearance(settings.appearanceMode)
+        } catch {
+            report(error)
+        }
         do { profiles = try profileStore.loadProfiles() } catch { report(error) }
         updatesTask = Task { [weak self, processManager] in
             let stream = await processManager.runtimeUpdates()
@@ -999,12 +1020,67 @@ final class AppViewModel {
             }
             try profileStore.saveSettings(candidate)
             settings = candidate
+            syncThemeDefaults(from: candidate)
+            applySystemAppearance(candidate.appearanceMode)
             for (profileID, monitor) in cdpDownloadMonitors {
                 let dir = resolveDownloadDirectory(for: profileID)
                 Task { try? await monitor.updateDownloadDirectory(dir) }
             }
             return true
         } catch { report(error); return false }
+    }
+
+    func applySkin(_ skin: AppSkin) {
+        guard settings.skin != skin else { return }
+        settings.skin = skin
+        persistThemeOnly()
+    }
+
+    func applyAppearanceMode(_ mode: AppAppearanceMode) {
+        guard settings.appearanceMode != mode else { return }
+        settings.appearanceMode = mode
+        applySystemAppearance(mode)
+        persistThemeOnly()
+    }
+
+    func applyCustomSkinHex(_ hex: String) {
+        guard let normalized = SkinHexColor.normalizedHex(hex) else { return }
+        var changed = false
+        if settings.customSkinHex != normalized {
+            settings.customSkinHex = normalized
+            changed = true
+        }
+        if settings.skin != .custom {
+            settings.skin = .custom
+            changed = true
+        }
+        if changed {
+            persistThemeOnly()
+        }
+    }
+
+    func applySystemAppearance(_ mode: AppAppearanceMode) {
+        guard let app: NSApplication = NSApp else { return }
+        switch mode {
+        case .system:
+            app.appearance = nil
+        case .light:
+            app.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            app.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    private func syncThemeDefaults(from candidate: AppSettings) {
+        let defaults = UserDefaults.standard
+        defaults.set(candidate.skin.rawValue, forKey: Self.themeSkinKey)
+        defaults.set(candidate.appearanceMode.rawValue, forKey: Self.themeAppearanceKey)
+        defaults.set(candidate.customSkinHex, forKey: Self.themeCustomHexKey)
+    }
+
+    private func persistThemeOnly() {
+        syncThemeDefaults(from: settings)
+        try? profileStore.saveSettings(settings)
     }
     func addCustomEngine() async {
         let panel = NSOpenPanel()

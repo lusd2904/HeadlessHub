@@ -16,6 +16,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var closeWindowHidesToMenuBar: Bool
     public var downloadDirectory: String
     public var organizeDownloadsByInstance: Bool
+    public var skin: AppSkin
+    public var appearanceMode: AppAppearanceMode
+    public var customSkinHex: String
 
     enum CodingKeys: String, CodingKey {
         case defaultEnginePath
@@ -33,6 +36,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case closeWindowHidesToMenuBar
         case downloadDirectory
         case organizeDownloadsByInstance
+        case skin
+        case appearanceMode
+        case customSkinHex
     }
 
     public init(
@@ -50,7 +56,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         keepChromiumRunningOnQuit: Bool = false,
         closeWindowHidesToMenuBar: Bool = true,
         downloadDirectory: String = AppSettings.defaultDownloadDirectory(),
-        organizeDownloadsByInstance: Bool = false
+        organizeDownloadsByInstance: Bool = false,
+        skin: AppSkin = .system,
+        appearanceMode: AppAppearanceMode = .system,
+        customSkinHex: String = SkinHexColor.defaultCustomHex
     ) {
         self.defaultEnginePath = defaultEnginePath
         self.portRangeStart = portRangeStart
@@ -67,6 +76,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.closeWindowHidesToMenuBar = closeWindowHidesToMenuBar
         self.downloadDirectory = downloadDirectory
         self.organizeDownloadsByInstance = organizeDownloadsByInstance
+        self.skin = skin
+        self.appearanceMode = appearanceMode
+        self.customSkinHex = SkinHexColor.normalizedHex(customSkinHex) ?? SkinHexColor.defaultCustomHex
     }
 
     public init(from decoder: Decoder) throws {
@@ -86,6 +98,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.closeWindowHidesToMenuBar = try container.decodeIfPresent(Bool.self, forKey: .closeWindowHidesToMenuBar) ?? true
         self.downloadDirectory = try container.decodeIfPresent(String.self, forKey: .downloadDirectory) ?? AppSettings.defaultDownloadDirectory()
         self.organizeDownloadsByInstance = try container.decodeIfPresent(Bool.self, forKey: .organizeDownloadsByInstance) ?? false
+        self.skin = (try? container.decodeIfPresent(AppSkin.self, forKey: .skin)) ?? .system
+        self.appearanceMode = (try? container.decodeIfPresent(AppAppearanceMode.self, forKey: .appearanceMode)) ?? .system
+        self.customSkinHex = SkinHexColor.normalizedHex(try? container.decodeIfPresent(String.self, forKey: .customSkinHex)) ?? SkinHexColor.defaultCustomHex
     }
 
     public static func defaultDataRootDirectory() -> String {

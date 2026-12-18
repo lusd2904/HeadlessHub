@@ -18,7 +18,8 @@ struct HeadlessHubSelfTest {
             ("会话挂起快照、Cookie 快照与新版设置向后兼容", testSessionSnapshotAndSettingsCompat),
             ("无头 Chromium 本地下载直存与脱离重连验证", testChromiumDownloadAndDetachReattach),
             ("实例拖拽排序与置顶持久化", testProfileOrderingAndPersistence),
-            ("侧栏伸缩布局计算与实例微缩徽章格式化", testSidebarLayoutAndProfileBadgeFormatter)
+            ("侧栏伸缩布局计算与实例微缩徽章格式化", testSidebarLayoutAndProfileBadgeFormatter),
+            ("多彩皮肤色板解析与持久化兼容性", testAppThemeAndSkinPersistence)
         ]
         var passed = 0
         print("HeadlessHub 自测开始（共 \(tests.count) 组）")
@@ -355,6 +356,9 @@ struct HeadlessHubSelfTest {
         try check(upgraded.closeWindowHidesToMenuBar == true, "旧版配置解码后 closeWindowHidesToMenuBar 应默认 true")
         try check(upgraded.organizeDownloadsByInstance == false, "旧版配置解码后 organizeDownloadsByInstance 应默认 false")
         try check(upgraded.downloadDirectory == AppSettings.defaultDownloadDirectory(), "旧版配置解码后 downloadDirectory 应默认为系统下载目录")
+        try check(upgraded.skin == .system, "旧版配置解码后 skin 应默认 .system")
+        try check(upgraded.appearanceMode == .system, "旧版配置解码后 appearanceMode 应默认 .system")
+        try check(upgraded.customSkinHex == SkinHexColor.defaultCustomHex, "旧版配置解码后 customSkinHex 应默认 \(SkinHexColor.defaultCustomHex)")
     }
 
     private static func testChromiumDownloadAndDetachReattach() async throws {
@@ -592,6 +596,69 @@ struct HeadlessHubSelfTest {
 
         try check(ProfileOrdering.moving(base, draggedID: p2.id, toTargetID: p2.id) == base, "同项拖拽应保持不变")
         try check(ProfileOrdering.moving(base, draggedID: UUID(), toTargetID: p2.id) == base, "未知 ID 拖拽应保持不变")
+    }
+
+    private static func testAppThemeAndSkinPersistence() async throws {
+        // 1. 校验 9 套皮肤元数据、RGB 合法性与透明度规则
+        try check(AppSkin.allCases.count == 9, "应提供 9 套皮肤，实际：\(AppSkin.allCases.count)")
+        for skin in AppSkin.allCases {
+            try check(!skin.displayName.isEmpty && !skin.subtitle.isEmpty, "皮肤 \(skin.rawValue) 标题不可为空")
+            let primary = skin.accentRGB(customHex: "#FF3366")
+            let secondary = skin.secondaryRGB(customHex: "#FF3366")
+            for channel in [primary.r, primary.g, primary.b, secondary.r, secondary.g, secondary.b] {
+                try check((0.0...1.0).contains(channel), "皮肤 \(skin.rawValue) RGB 分量越界：\(channel)")
+            }
+            if skin == .system {
+                try check(skin.sidebarTintOpacity(isDark: false) == 0 && skin.sidebarTintOpacity(isDark: true) == 0, ".system 侧栏着染透明度应为 0")
+                try check(skin.canvasTintOpacity(isDark: false) == 0 && skin.canvasTintOpacity(isDark: true) == 0, ".system 画布着染透明度应为 0")
+            } else {
+                try check(skin.sidebarTintOpacity(isDark: false) > 0 && skin.sidebarTintOpacity(isDark: true) > 0, "多彩皮肤 \(skin.rawValue) 侧栏透明度应大于 0")
+                try check(skin.canvasTintOpacity(isDark: false) > 0 && skin.canvasTintOpacity(isDark: true) > 0, "多彩皮肤 \(skin.rawValue) 画布透明度应大于 0")
+            }
+        }
+
+        // 2. Hex 颜色解析、归一化、格式化与派生副色
+        guard let parsed = SkinHexColor.parseHex(" 2563eb ") else {
+            throw TestFailure(message: "合法 Hex 颜色解析失败")
+        }
+        try check(SkinHexColor.formatHex(parsed) == "#2563EB", "Hex 格式化异常：\(SkinHexColor.formatHex(parsed))")
+        try check(SkinHexColor.normalizedHex("#ff3366") == "#FF3366", "Hex 归一化异常")
+        try check(SkinHexColor.parseHex("#FFF") == nil && SkinHexColor.parseHex("#GGGGGG") == nil && SkinHexColor.normalizedHex("") == nil, "非法 Hex 应返回 nil")
+
+        let derived = SkinHexColor.deriveSecondary(from: parsed)
+        try check(derived != parsed, "派生副色应与主色有所区分")
+
+        // 3. 设置持久化往返一致性 + 损坏枚举/Hex 容错回退
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("HeadlessHubSkinTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ProfileStore(baseDirectoryURL: root)
+        var settings = AppSettings()
+        settings.skin = .custom
+        settings.appearanceMode = .dark
+        settings.customSkinHex = "#ff3366"
+        try store.saveSettings(settings)
+
+        let reloaded = try store.loadSettings()
+        try check(reloaded.skin == .custom && reloaded.appearanceMode == .dark && reloaded.customSkinHex == "#FF3366", "自定义皮肤持久化读取不一致")
+
+        let corruptJSON = """
+        {
+          "autoRefreshIntervalSeconds": 3.0,
+          "confirmOnQuitWithRunningInstances": false,
+          "customEnginePaths": [],
+          "dataRootDirectory": "\(root.path)",
+          "portRangeEnd": 9399,
+          "portRangeStart": 9222,
+          "skin": "unknown_future_skin",
+          "appearanceMode": "neon_unknown",
+          "customSkinHex": "not-a-color"
+        }
+        """
+        try Data(corruptJSON.utf8).write(to: root.appendingPathComponent("settings.json"), options: .atomic)
+        let recovered = try store.loadSettings()
+        try check(recovered.skin == .system && recovered.appearanceMode == .system && recovered.customSkinHex == SkinHexColor.defaultCustomHex, "未知皮肤配置应安全回退默认值")
     }
 }
 

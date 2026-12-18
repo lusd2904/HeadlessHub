@@ -5,12 +5,92 @@ import HeadlessHubCore
 @MainActor
 struct SettingsView: View {
     @Bindable var viewModel: AppViewModel
+    @Environment(\.colorScheme) private var colorScheme
     @ViewState private var draft = AppSettings()
     @ViewState private var localError: String?
     @ViewState private var didSave = false
+
+    private var customSkinBinding: Binding<Color> {
+        Binding(
+            get: {
+                (SkinHexColor.parseHex(viewModel.settings.customSkinHex)
+                    ?? AppSkin.custom.accentRGB()).swiftUIColor
+            },
+            set: { newColor in
+                if let hex = skinHexString(from: newColor) {
+                    viewModel.applyCustomSkinHex(hex)
+                }
+            }
+        )
+    }
+
     var body: some View {
+        let resolvedTheme = ResolvedAppTheme(settings: viewModel.settings, systemColorScheme: colorScheme)
         VStack(spacing: 0) {
             Form {
+                Section("外观与多彩皮肤") {
+                    Picker(
+                        "外观模式",
+                        selection: Binding(
+                            get: { viewModel.settings.appearanceMode },
+                            set: { viewModel.applyAppearanceMode($0) }
+                        )
+                    ) {
+                        ForEach(AppAppearanceMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
+                        spacing: 10
+                    ) {
+                        ForEach(AppSkin.allCases) { skin in
+                            SkinPreviewCard(
+                                skin: skin,
+                                customHex: viewModel.settings.customSkinHex,
+                                isSelected: viewModel.settings.skin == skin,
+                                isDark: resolvedTheme.isDark
+                            ) {
+                                viewModel.applySkin(skin)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    HStack(spacing: 8) {
+                        Text("自定义主题色")
+                        Spacer()
+                        ForEach(SkinHexColor.presetCustomHexes, id: \.self) { hex in
+                            let swatch = (SkinHexColor.parseHex(hex) ?? AppSkin.custom.accentRGB()).swiftUIColor
+                            let selectedSwatch = viewModel.settings.skin == .custom
+                                && viewModel.settings.customSkinHex == hex
+                            Button {
+                                viewModel.applyCustomSkinHex(hex)
+                            } label: {
+                                Circle()
+                                    .fill(swatch)
+                                    .frame(width: 20, height: 20)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.white.opacity(0.85), lineWidth: selectedSwatch ? 2 : 0)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help("切换自定义主题色 \(hex)")
+                        }
+                        ColorPicker("取色器", selection: customSkinBinding, supportsOpacity: false)
+                            .labelsHidden()
+                        Text(viewModel.settings.customSkinHex)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text("皮肤与外观即时生效并自动保存，不会影响已开启的浏览器与登录态。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Section {
                     HStack {
                         Text("本机浏览器引擎").font(.headline)
@@ -111,7 +191,11 @@ struct SettingsView: View {
                     else { localError = viewModel.errorMessage; didSave = false }
                 }.buttonStyle(.borderedProminent)
             }.padding(16)
-        }.onAppear { draft = viewModel.settings }
+        }
+        .onAppear { draft = viewModel.settings }
+        .onChange(of: viewModel.settings.skin) { _, newValue in draft.skin = newValue }
+        .onChange(of: viewModel.settings.appearanceMode) { _, newValue in draft.appearanceMode = newValue }
+        .onChange(of: viewModel.settings.customSkinHex) { _, newValue in draft.customSkinHex = newValue }
     }
     private func chooseDataRoot() {
         let panel = NSOpenPanel()

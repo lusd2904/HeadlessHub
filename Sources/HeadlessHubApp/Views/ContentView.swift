@@ -7,20 +7,32 @@ struct ContentView: View {
     @Bindable var viewModel: AppViewModel
     let appDelegate: AppDelegate
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var colorScheme
     @ViewState private var dragStartWidth: Double?
     @ViewState private var isDraggingDivider = false
     @ViewState private var dividerHovered = false
     @ViewState private var containerWidth: Double = 0
     @ViewState private var hostWindow: NSWindow?
 
+    private var theme: ResolvedAppTheme {
+        ResolvedAppTheme(settings: viewModel.settings, systemColorScheme: colorScheme)
+    }
+
     var body: some View {
+        let resolvedTheme = theme
         let currentDisplayState = SidebarLayoutMetrics.resolveDisplayState(
             preferredWidth: viewModel.sidebarWidth,
             isCollapsed: viewModel.isSidebarCollapsed,
             containerWidth: containerWidth
         )
 
-        GeometryReader { proxy in
+        VStack(spacing: 0) {
+            if resolvedTheme.isColorful {
+                resolvedTheme.accentGradient
+                    .frame(height: 2)
+            }
+
+            GeometryReader { proxy in
             let width = Double(proxy.size.width)
             let displayState = SidebarLayoutMetrics.resolveDisplayState(
                 preferredWidth: viewModel.sidebarWidth,
@@ -48,6 +60,7 @@ struct ContentView: View {
                 SidebarResizeDivider(
                     isHovered: dividerHovered,
                     isDragging: isDraggingDivider,
+                    accentColor: resolvedTheme.accentColor,
                     onHoverChange: { hovering in
                         dividerHovered = hovering
                         if hovering || isDraggingDivider {
@@ -100,6 +113,7 @@ struct ContentView: View {
                 containerWidth = Double(newWidth)
             }
         }
+        }
         .background(
             WindowMinSizeConfigurator(
                 minSize: CGSize(
@@ -129,11 +143,26 @@ struct ContentView: View {
 
             ToolbarItem(placement: .primaryAction) {
                 Button {
+                    viewModel.showsThemePopover.toggle()
+                } label: {
+                    Image(systemName: "paintpalette.fill")
+                        .foregroundStyle(resolvedTheme.isColorful ? resolvedTheme.accentColor : Color.primary)
+                }
+                .help("切换多彩皮肤 (⇧⌘T)")
+                .popover(isPresented: $viewModel.showsThemePopover) {
+                    ThemePickerPopoverView(viewModel: viewModel)
+                        .tint(resolvedTheme.accentColor)
+                        .preferredColorScheme(resolvedTheme.preferredColorScheme)
+                }
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                Button {
                     viewModel.showsDownloadsPopover.toggle()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: viewModel.activeDownloadCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
-                            .foregroundStyle(viewModel.activeDownloadCount > 0 ? Color.blue : Color.primary)
+                            .foregroundStyle(viewModel.activeDownloadCount > 0 ? resolvedTheme.accentColor : Color.primary)
                         if viewModel.activeDownloadCount > 0 {
                             Text("\(viewModel.activeDownloadCount)")
                                 .font(.caption2.monospacedDigit())
@@ -143,6 +172,8 @@ struct ContentView: View {
                 .help("查看本地下载列表 (⌥⌘L)")
                 .popover(isPresented: $viewModel.showsDownloadsPopover) {
                     DownloadsPopoverView(viewModel: viewModel)
+                        .tint(resolvedTheme.accentColor)
+                        .preferredColorScheme(resolvedTheme.preferredColorScheme)
                 }
             }
 
@@ -222,13 +253,23 @@ struct ContentView: View {
             appDelegate.openMainWindowAction = { openWindow(id: "main") }
         }
         .task { await viewModel.initialize() }
-        .sheet(item: $viewModel.editorProfile) { profile in ProfileEditorSheet(viewModel: viewModel, profile: profile) }
-        .sheet(isPresented: $viewModel.showsBatchCreate) { BatchCreateSheet(viewModel: viewModel) }
+        .sheet(item: $viewModel.editorProfile) { profile in
+            ProfileEditorSheet(viewModel: viewModel, profile: profile)
+                .tint(resolvedTheme.accentColor)
+                .preferredColorScheme(resolvedTheme.preferredColorScheme)
+        }
+        .sheet(isPresented: $viewModel.showsBatchCreate) {
+            BatchCreateSheet(viewModel: viewModel)
+                .tint(resolvedTheme.accentColor)
+                .preferredColorScheme(resolvedTheme.preferredColorScheme)
+        }
         .confirmationDialog("删除“\(viewModel.pendingDeletion?.name ?? "")”？", isPresented: Binding(get: { viewModel.pendingDeletion != nil }, set: { if !$0 { viewModel.pendingDeletion = nil } }), titleVisibility: .visible, presenting: viewModel.pendingDeletion) { profile in
             Button("删除配置，保留数据", role: .destructive) { Task { await viewModel.delete(profile, removeData: false) } }
             Button("删除配置并清理数据", role: .destructive) { Task { await viewModel.delete(profile, removeData: true) } }
             Button("取消", role: .cancel) {}
         } message: { _ in Text("运行中的实例会先停止。清理持久化目录将永久移除其中的数据。") }
+        .tint(resolvedTheme.accentColor)
+        .preferredColorScheme(resolvedTheme.preferredColorScheme)
     }
 
     @ViewBuilder
@@ -316,6 +357,7 @@ struct ContentView: View {
 private struct SidebarResizeDivider: View {
     let isHovered: Bool
     let isDragging: Bool
+    let accentColor: Color
     let onHoverChange: (Bool) -> Void
     let onDragChanged: (DragGesture.Value) -> Void
     let onDragEnded: () -> Void
@@ -323,7 +365,7 @@ private struct SidebarResizeDivider: View {
 
     var body: some View {
         Rectangle()
-            .fill(isDragging || isHovered ? Color.accentColor.opacity(isDragging ? 0.85 : 0.45) : Color(nsColor: .separatorColor))
+            .fill(isDragging || isHovered ? accentColor.opacity(isDragging ? 0.85 : 0.45) : Color(nsColor: .separatorColor))
             .frame(width: isDragging || isHovered ? 2 : 1)
             .frame(maxHeight: .infinity)
             .overlay {

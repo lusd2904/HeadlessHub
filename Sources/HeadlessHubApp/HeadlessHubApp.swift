@@ -72,11 +72,42 @@ struct HeadlessHubApp: App {
                     appDelegate.viewModel.showsInspectorPanels.toggle()
                 }.keyboardShortcut("i", modifiers: [.command, .option])
             }
+            CommandMenu("皮肤") {
+                Button("打开多彩皮肤面板…") {
+                    appDelegate.viewModel.showsThemePopover.toggle()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                Divider()
+                ForEach(AppSkin.allCases) { skin in
+                    Button((appDelegate.viewModel.settings.skin == skin ? "✓ " : "") + "\(skin.displayName)（\(skin.subtitle)）") {
+                        appDelegate.viewModel.applySkin(skin)
+                    }
+                }
+                Divider()
+                ForEach(AppAppearanceMode.allCases) { mode in
+                    Button((appDelegate.viewModel.settings.appearanceMode == mode ? "✓ " : "") + "外观：" + mode.displayName) {
+                        appDelegate.viewModel.applyAppearanceMode(mode)
+                    }
+                }
+            }
         }
 
         Settings {
-            SettingsView(viewModel: appDelegate.viewModel)
-                .frame(width: 640, height: 640)
+            ThemedSettingsScene(viewModel: appDelegate.viewModel)
         }
+    }
+}
+
+@MainActor
+private struct ThemedSettingsScene: View {
+    @Bindable var viewModel: AppViewModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let theme = ResolvedAppTheme(settings: viewModel.settings, systemColorScheme: colorScheme)
+        SettingsView(viewModel: viewModel)
+            .frame(width: 640, height: 660)
+            .tint(theme.accentColor)
+            .preferredColorScheme(theme.preferredColorScheme)
     }
 }

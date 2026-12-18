@@ -7,16 +7,24 @@ struct SidebarView: View {
     var width: CGFloat = CGFloat(SidebarLayoutMetrics.defaultExpandedWidth)
     var onCollapse: (() -> Void)? = nil
     @FocusState private var searchFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @ViewState private var overviewHovered = false
+    @ViewState private var dockerHovered = false
 
     private var isCompact: Bool { width < 205 }
 
+    private var theme: ResolvedAppTheme {
+        ResolvedAppTheme(settings: viewModel.settings, systemColorScheme: colorScheme)
+    }
+
     var body: some View {
+        let resolvedTheme = theme
         VStack(spacing: 0) {
             VStack(spacing: isCompact ? 7 : 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(isCompact ? .caption : .body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(resolvedTheme.isColorful ? resolvedTheme.accentColor : Color.secondary)
                     TextField(isCompact ? "搜索实例" : "搜索名称、分组或网址", text: $viewModel.searchText)
                         .textFieldStyle(.plain)
                         .font(isCompact ? .callout : .body)
@@ -29,7 +37,11 @@ struct SidebarView: View {
                     }
                 }
                 .padding(isCompact ? 6 : 8)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                .background(resolvedTheme.searchFieldFill, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(resolvedTheme.searchFieldBorder, lineWidth: 1)
+                )
 
                 Picker("状态", selection: $viewModel.statusFilter) {
                     ForEach(InstanceFilter.allCases) { filter in
@@ -42,15 +54,32 @@ struct SidebarView: View {
             }
             .padding(isCompact ? 8 : 12)
 
-            List(selection: $viewModel.selection) {
-                Label("多开总览墙", systemImage: "rectangle.grid.2x2")
-                    .font(isCompact ? .subheadline.weight(.semibold) : .headline)
-                    .lineLimit(1)
-                    .padding(.vertical, 5)
-                    .tag(WorkspaceSelection.overview)
+            List {
+                HStack(spacing: 8) {
+                    Image(systemName: "rectangle.grid.2x2")
+                        .foregroundStyle(viewModel.selection == .overview ? resolvedTheme.accentColor : Color.secondary)
+                    Text("多开总览墙")
+                        .font(isCompact ? .subheadline.weight(.semibold) : .headline)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .themedSidebarRowStyle(
+                    isSelected: viewModel.selection == .overview,
+                    isHovering: overviewHovered,
+                    theme: resolvedTheme
+                )
+                .onHover { overviewHovered = $0 }
+                .onTapGesture { viewModel.selection = .overview }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
 
                 HStack(spacing: 6) {
-                    Label("Docker 节点", systemImage: "shippingbox")
+                    Image(systemName: "shippingbox")
+                        .foregroundStyle(viewModel.selection == .docker ? resolvedTheme.accentColor : Color.secondary)
+                    Text("Docker 节点")
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Circle()
@@ -63,8 +92,18 @@ struct SidebarView: View {
                             .monospacedDigit()
                     }
                 }
-                .padding(.vertical, 5)
-                .tag(WorkspaceSelection.docker)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .themedSidebarRowStyle(
+                    isSelected: viewModel.selection == .docker,
+                    isHovering: dockerHovered,
+                    theme: resolvedTheme
+                )
+                .onHover { dockerHovered = $0 }
+                .onTapGesture { viewModel.selection = .docker }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
 
                 Section {
                     ForEach(viewModel.filteredProfiles) { profile in
@@ -72,10 +111,13 @@ struct SidebarView: View {
                             viewModel: viewModel,
                             profile: profile,
                             isSelected: viewModel.selection == .instance(profile.id),
-                            isCompact: isCompact
+                            isCompact: isCompact,
+                            theme: resolvedTheme
                         )
-                        .tag(WorkspaceSelection.instance(profile.id))
                         .contextMenu { InstanceContextMenu(viewModel: viewModel, profile: profile) }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
                     }
                     .onMove { source, destination in
                         viewModel.moveFilteredProfiles(fromOffsets: source, toOffset: destination)
@@ -98,7 +140,9 @@ struct SidebarView: View {
             Divider()
 
             HStack(spacing: 6) {
-                Circle().fill(.green).frame(width: 6, height: 6)
+                Circle()
+                    .fill(resolvedTheme.isColorful ? resolvedTheme.accentColor : Color.green)
+                    .frame(width: 6, height: 6)
                 Text(statusSummaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -122,7 +166,7 @@ struct SidebarView: View {
             .padding(.horizontal, isCompact ? 8 : 12)
             .padding(.vertical, 10)
         }
-        .background(SidebarVisualEffectBackground())
+        .background(SidebarThemedBackground(theme: resolvedTheme))
         .onChange(of: viewModel.focusSearchRequest) { _, _ in searchFocused = true }
     }
 
@@ -137,12 +181,29 @@ struct SidebarView: View {
     }
 }
 
+private extension View {
+    @MainActor
+    func themedSidebarRowStyle(isSelected: Bool, isHovering: Bool, theme: ResolvedAppTheme) -> some View {
+        self
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? theme.sidebarSelectionFill : (isHovering ? theme.sidebarHoverFill : Color.clear))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isSelected ? theme.sidebarSelectionBorder : Color.clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+    }
+}
+
 @MainActor
 private struct SidebarInstanceRow: View {
     let viewModel: AppViewModel
     let profile: BrowserProfile
     let isSelected: Bool
     let isCompact: Bool
+    let theme: ResolvedAppTheme
     @ViewState private var hovering = false
 
     var body: some View {
@@ -155,7 +216,8 @@ private struct SidebarInstanceRow: View {
                 status: runtime.status,
                 isSelected: isSelected,
                 isBusy: isBusy,
-                size: isCompact ? 24 : 26
+                size: isCompact ? 24 : 26,
+                accentColor: theme.accentColor
             )
 
             VStack(alignment: .leading, spacing: 3) {
@@ -195,8 +257,17 @@ private struct SidebarInstanceRow: View {
                     .help("按住上下拖动可调整排序")
             }
         }
+        .padding(.horizontal, 6)
         .padding(.vertical, isCompact ? 4 : 5)
+        .themedSidebarRowStyle(
+            isSelected: isSelected,
+            isHovering: hovering,
+            theme: theme
+        )
         .onHover { hovering = $0 }
+        .onTapGesture {
+            viewModel.selection = .instance(profile.id)
+        }
     }
 }
 
@@ -204,17 +275,24 @@ private struct SidebarInstanceRow: View {
 struct SidebarIconRailView: View {
     @Bindable var viewModel: AppViewModel
     let onExpand: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     private var hasActiveFilter: Bool {
         !viewModel.searchText.isEmpty || viewModel.statusFilter != .all
     }
 
+    private var theme: ResolvedAppTheme {
+        ResolvedAppTheme(settings: viewModel.settings, systemColorScheme: colorScheme)
+    }
+
     var body: some View {
+        let resolvedTheme = theme
         VStack(spacing: 0) {
             VStack(spacing: 6) {
                 railToolButton(
                     systemImage: "rectangle.grid.2x2",
                     isSelected: viewModel.selection == .overview,
+                    accentColor: resolvedTheme.accentColor,
                     helpText: "多开总览墙"
                 ) {
                     viewModel.selection = .overview
@@ -223,6 +301,7 @@ struct SidebarIconRailView: View {
                 railToolButton(
                     systemImage: "shippingbox",
                     isSelected: viewModel.selection == .docker,
+                    accentColor: resolvedTheme.accentColor,
                     badgeColor: viewModel.dockerIsOnline ? .green : .secondary,
                     helpText: viewModel.dockerIsOnline
                         ? "Docker 节点（\(viewModel.dockerHealth?.runningCount ?? 0) 运行）"
@@ -242,10 +321,10 @@ struct SidebarIconRailView: View {
                                 .monospacedDigit()
                         }
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(resolvedTheme.accentColor)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .background(resolvedTheme.accentColor.opacity(0.14), in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .help("当前筛选显示 \(viewModel.filteredProfiles.count)/\(viewModel.profiles.count) 个实例，点击清除筛选")
@@ -260,7 +339,11 @@ struct SidebarIconRailView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 8) {
                     ForEach(viewModel.filteredProfiles) { profile in
-                        RailInstanceItem(viewModel: viewModel, profile: profile)
+                        RailInstanceItem(
+                            viewModel: viewModel,
+                            profile: profile,
+                            theme: resolvedTheme
+                        )
                     }
                 }
                 .padding(.vertical, 10)
@@ -297,7 +380,10 @@ struct SidebarIconRailView: View {
                     Image(systemName: "arrow.right.to.line")
                         .font(.system(size: 13, weight: .medium))
                         .frame(width: 34, height: 26)
-                        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+                        .background(
+                            (resolvedTheme.isColorful ? resolvedTheme.accentColor.opacity(0.16) : Color.primary.opacity(0.08)),
+                            in: RoundedRectangle(cornerRadius: 7)
+                        )
                 }
                 .buttonStyle(.plain)
                 .help("展开侧边栏 (⌥⌘S)")
@@ -306,7 +392,7 @@ struct SidebarIconRailView: View {
         }
         .frame(width: CGFloat(SidebarLayoutMetrics.railWidth))
         .frame(maxHeight: .infinity)
-        .background(SidebarVisualEffectBackground())
+        .background(SidebarThemedBackground(theme: resolvedTheme))
     }
 
     private var summaryTooltip: String {
@@ -319,6 +405,7 @@ struct SidebarIconRailView: View {
     private func railToolButton(
         systemImage: String,
         isSelected: Bool,
+        accentColor: Color,
         badgeColor: Color? = nil,
         helpText: String,
         action: @escaping () -> Void
@@ -326,11 +413,11 @@ struct SidebarIconRailView: View {
         Button(action: action) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+                    .fill(isSelected ? accentColor.opacity(0.20) : Color.clear)
                     .frame(width: 38, height: 32)
                 Image(systemName: systemImage)
                     .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    .foregroundStyle(isSelected ? accentColor : Color.primary)
             }
             .overlay(alignment: .bottomTrailing) {
                 if let badgeColor {
@@ -352,6 +439,7 @@ struct SidebarIconRailView: View {
 private struct RailInstanceItem: View {
     let viewModel: AppViewModel
     let profile: BrowserProfile
+    let theme: ResolvedAppTheme
     @ViewState private var hovering = false
     @ViewState private var isDropTargeted = false
 
@@ -362,7 +450,7 @@ private struct RailInstanceItem: View {
 
         HStack(spacing: 0) {
             Capsule()
-                .fill(Color.accentColor)
+                .fill(theme.accentGradient)
                 .frame(width: 3, height: 22)
                 .opacity(isSelected ? 1 : 0)
 
@@ -374,7 +462,8 @@ private struct RailInstanceItem: View {
                     status: runtime.status,
                     isSelected: isSelected,
                     isBusy: isBusy,
-                    size: 36
+                    size: 36,
+                    accentColor: theme.accentColor
                 )
                 Text(ProfileBadgeFormatter.shortLabel(for: profile.name))
                     .font(.system(size: 9.5, weight: isSelected ? .semibold : .regular))
@@ -386,11 +475,11 @@ private struct RailInstanceItem: View {
             .padding(.vertical, 3)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hovering && !isSelected ? Color.primary.opacity(0.06) : Color.clear)
+                    .fill(hovering && !isSelected ? theme.sidebarHoverFill : Color.clear)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isDropTargeted ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                    .strokeBorder(isDropTargeted ? theme.accentColor : Color.clear, lineWidth: 1.5)
             )
 
             Spacer(minLength: 0)
