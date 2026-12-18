@@ -7,6 +7,7 @@ import WebKit
 @MainActor
 final class EmbeddedBrowserTab: Identifiable {
     let id: String
+    let openerTabID: String?
     let webView: WKWebView
     var title: String
     var url: String
@@ -18,6 +19,7 @@ final class EmbeddedBrowserTab: Identifiable {
 
     init(
         id: String = UUID().uuidString,
+        openerTabID: String? = nil,
         webView: WKWebView,
         title: String = "新标签页",
         url: String = "about:blank",
@@ -27,6 +29,7 @@ final class EmbeddedBrowserTab: Identifiable {
         canGoForward: Bool = false
     ) {
         self.id = id
+        self.openerTabID = openerTabID
         self.webView = webView
         self.title = title
         self.url = url
@@ -189,6 +192,20 @@ final class EmbeddedWebDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, W
         if navigationAction.shouldPerformDownload {
             return (.download, preferences)
         }
+        if navigationAction.navigationType == .linkActivated,
+           navigationAction.modifierFlags.contains(.command),
+           navigationAction.targetFrame?.isMainFrame == true,
+           let url = navigationAction.request.url,
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            manager?.openLinkInNewTab(
+                for: profileID,
+                url: url,
+                after: webView,
+                activate: navigationAction.modifierFlags.contains(.shift)
+            )
+            return (.cancel, preferences)
+        }
         return (.allow, preferences)
     }
 
@@ -208,10 +225,12 @@ final class EmbeddedWebDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, W
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.request.url != nil {
-            webView.load(navigationAction.request)
-        }
-        return nil
+        manager?.openPopupTab(
+            for: profileID,
+            configuration: configuration,
+            sourceWebView: webView,
+            initialURL: navigationAction.request.url
+        )
     }
 
     func webViewDidClose(_ webView: WKWebView) {
@@ -302,6 +321,10 @@ final class EmbeddedBrowserManager {
         return (tab.canGoBack, tab.canGoForward, tab.isLoading, tab.estimatedProgress)
     }
 
+    func isTabLoading(_ tabID: String, for profileID: UUID) -> Bool {
+        sessions[profileID]?.tabs.first(where: { $0.id == tabID })?.isLoading ?? false
+    }
+
     @discardableResult
     func start(profile: BrowserProfile) -> BrowserInstanceRuntime {
         if let existing = sessions[profile.id] {
@@ -352,27 +375,33 @@ final class EmbeddedBrowserManager {
         let config = makeWebViewConfiguration(dataStore: session.dataStore)
         let initialFrame = NSRect(x: 0, y: 0, width: max(800, profile.viewport.width), height: max(600, profile.viewport.height))
 
-        let preferredTab = snapshot.tabs.first(where: { $0.id == snapshot.activeTabID }) ?? snapshot.tabs.first
-        let singleTab = preferredTab ?? SavedTabSnapshot(
-            id: UUID().uuidString,
-            title: "网页",
-            url: LaunchArgumentsBuilder.normalizedURLString(profile.initialURL) ?? "https://hark.com"
-        )
+        let fallbackURL = TabNavigationHelper.normalizedHomeURL(for: profile.initialURL)
+        let savedTabs = snapshot.tabs.isEmpty
+            ? [SavedTabSnapshot(id: UUID().uuidString, title: "新标签页", url: fallbackURL)]
+            : snapshot.tabs
 
-        let tab = createTabInstance(id: singleTab.id, for: session, configuration: config, frame: initialFrame)
-        tab.title = singleTab.title.isEmpty ? "网页" : singleTab.title
-        tab.url = singleTab.url
-        if let stateData = interactionStates[singleTab.id] {
-            tab.webView.interactionState = stateData
+        for savedTab in savedTabs {
+            let tab = createTabInstance(id: savedTab.id, for: session, configuration: config, frame: initialFrame)
+            let normalizedHost = TabNavigationHelper.normalizedHost(for: savedTab.url)
+            tab.title = savedTab.title.isEmpty ? (normalizedHost.isEmpty ? "新标签页" : normalizedHost) : savedTab.title
+            tab.url = savedTab.url
+            if let stateData = interactionStates[savedTab.id] {
+                tab.webView.interactionState = stateData
+            }
+            if tab.webView.url == nil,
+               let normalized = LaunchArgumentsBuilder.normalizedURLString(savedTab.url),
+               let url = URL(string: normalized) {
+                tab.webView.load(URLRequest(url: url))
+            }
+            session.tabs.append(tab)
         }
-        if tab.webView.url == nil,
-           let normalized = LaunchArgumentsBuilder.normalizedURLString(singleTab.url),
-           let url = URL(string: normalized) {
-            tab.webView.load(URLRequest(url: url))
+
+        if let activeID = snapshot.activeTabID, session.tabs.contains(where: { $0.id == activeID }) {
+            session.activeTabID = activeID
+        } else {
+            session.activeTabID = session.tabs.first?.id
         }
-        session.tabs = [tab]
-        session.activeTabID = tab.id
-        session.appendLog("已从挂起快照恢复页面会话。")
+        session.appendLog("已从挂起快照恢复 \(session.tabs.count) 个标签页。")
         let runtime = session.toRuntime()
         onSessionChange?(profile.id, runtime)
         return runtime
@@ -382,9 +411,10 @@ final class EmbeddedBrowserManager {
         guard let session = sessions[profileID] else { return nil }
         var tabs: [SavedTabSnapshot] = []
         var interactionStates: [String: Data] = [:]
-        if let tab = session.activeTab ?? session.tabs.first {
+        for tab in session.tabs {
             let currentURL = tab.webView.url?.absoluteString ?? tab.url
-            let currentTitle = tab.webView.title ?? tab.title
+            let rawTitle = tab.webView.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let currentTitle = rawTitle.isEmpty ? tab.title : rawTitle
             let stateFile = "tab-\(tab.id).state"
             if let data = tab.webView.interactionState as? Data, !data.isEmpty {
                 interactionStates[tab.id] = data
@@ -573,11 +603,7 @@ final class EmbeddedBrowserManager {
             return BrowserInstanceRuntime(profileID: profileID, status: .stopped)
         }
         for tab in session.tabs {
-            tab.observations.removeAll()
-            tab.webView.stopLoading()
-            tab.webView.navigationDelegate = nil
-            tab.webView.uiDelegate = nil
-            tab.webView.removeFromSuperview()
+            cleanupClosedTab(tab)
         }
         session.tabs.removeAll()
         session.delegate = nil
@@ -617,24 +643,35 @@ final class EmbeddedBrowserManager {
         notifyChange(for: profileID)
     }
 
-    func createTab(for profileID: UUID, url: String? = nil) {
+    func createTab(
+        for profileID: UUID,
+        url: String? = nil,
+        after sourceWebView: WKWebView? = nil,
+        activate: Bool = true
+    ) {
         guard let session = sessions[profileID] else { return }
-        let address = LaunchArgumentsBuilder.normalizedURLString(url ?? "https://hark.com") ?? "https://hark.com"
-        if let existing = session.activeTab ?? session.tabs.first {
-            session.tabs = [existing]
-            session.activeTabID = existing.id
-            if let targetURL = URL(string: address) {
-                existing.url = targetURL.absoluteString
-                existing.webView.load(URLRequest(url: targetURL))
-            }
-            notifyChange(for: profileID)
-            return
-        }
-        let frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let frame = session.activeTab?.webView.bounds ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let config = makeWebViewConfiguration(dataStore: session.dataStore)
-        let tab = createTabInstance(for: session, configuration: config, frame: frame)
-        session.tabs = [tab]
-        session.activeTabID = tab.id
+        let openerTab = sourceWebView.flatMap { source in session.tabs.first(where: { $0.webView === source }) }
+        let tab = createTabInstance(
+            for: session,
+            configuration: config,
+            frame: frame,
+            openerTabID: openerTab?.id
+        )
+        if let openerTab, let openerIndex = session.tabs.firstIndex(where: { $0.id == openerTab.id }) {
+            session.tabs.insert(tab, at: openerIndex + 1)
+        } else {
+            session.tabs.append(tab)
+        }
+        if activate || session.activeTabID == nil {
+            session.activeTabID = tab.id
+        }
+        let address = LaunchArgumentsBuilder.normalizedURLString(url ?? "https://hark.com") ?? "https://hark.com"
+        let hostTitle = TabNavigationHelper.normalizedHost(for: address)
+        if !hostTitle.isEmpty {
+            tab.title = hostTitle
+        }
         if let targetURL = URL(string: address) {
             tab.url = targetURL.absoluteString
             tab.webView.load(URLRequest(url: targetURL))
@@ -642,23 +679,44 @@ final class EmbeddedBrowserManager {
         notifyChange(for: profileID)
     }
 
-    func closeTab(_ tabID: String, for profileID: UUID) {
+    func closeTab(_ tabID: String, for profileID: UUID, fallbackURL: String = "https://hark.com") {
         guard let session = sessions[profileID] else { return }
         if session.tabs.count <= 1 {
-            navigate(profileID, to: "https://hark.com")
+            navigate(profileID, to: fallbackURL)
             return
         }
         guard let index = session.tabs.firstIndex(where: { $0.id == tabID }) else { return }
         let removed = session.tabs.remove(at: index)
-        removed.observations.removeAll()
-        removed.webView.stopLoading()
-        removed.webView.navigationDelegate = nil
-        removed.webView.uiDelegate = nil
-        removed.webView.removeFromSuperview()
+        cleanupClosedTab(removed)
         if session.activeTabID == tabID {
-            session.activeTabID = session.tabs.first?.id
+            if let openerID = removed.openerTabID,
+               session.tabs.contains(where: { $0.id == openerID }) {
+                session.activeTabID = openerID
+            } else {
+                let nextIndex = max(0, min(index - 1, session.tabs.count - 1))
+                session.activeTabID = session.tabs[nextIndex].id
+            }
         }
         notifyChange(for: profileID)
+    }
+
+    func closeOtherTabs(keeping tabID: String, for profileID: UUID) {
+        guard let session = sessions[profileID],
+              let kept = session.tabs.first(where: { $0.id == tabID }) else { return }
+        for tab in session.tabs where tab.id != tabID {
+            cleanupClosedTab(tab)
+        }
+        session.tabs = [kept]
+        session.activeTabID = kept.id
+        notifyChange(for: profileID)
+    }
+
+    private func cleanupClosedTab(_ tab: EmbeddedBrowserTab) {
+        tab.observations.removeAll()
+        tab.webView.stopLoading()
+        tab.webView.navigationDelegate = nil
+        tab.webView.uiDelegate = nil
+        tab.webView.removeFromSuperview()
     }
 
     func navigate(_ profileID: UUID, to urlString: String) {
@@ -745,10 +803,37 @@ final class EmbeddedBrowserManager {
         notifyChange(for: profileID)
     }
 
-    fileprivate func openPopupTab(for profileID: UUID, configuration: WKWebViewConfiguration, sourceWebView: WKWebView) -> WKWebView? {
+    fileprivate func openLinkInNewTab(for profileID: UUID, url: URL, after sourceWebView: WKWebView, activate: Bool) {
+        createTab(for: profileID, url: url.absoluteString, after: sourceWebView, activate: activate)
+    }
+
+    fileprivate func openPopupTab(
+        for profileID: UUID,
+        configuration: WKWebViewConfiguration,
+        sourceWebView: WKWebView,
+        initialURL: URL?
+    ) -> WKWebView? {
         guard let session = sessions[profileID] else { return nil }
-        let tab = createTabInstance(for: session, configuration: configuration, frame: sourceWebView.bounds)
-        session.tabs.append(tab)
+        let openerTab = session.tabs.first(where: { $0.webView === sourceWebView })
+        let tab = createTabInstance(
+            for: session,
+            configuration: configuration,
+            frame: sourceWebView.bounds,
+            openerTabID: openerTab?.id
+        )
+        if let openerTab, let openerIndex = session.tabs.firstIndex(where: { $0.id == openerTab.id }) {
+            session.tabs.insert(tab, at: openerIndex + 1)
+        } else {
+            session.tabs.append(tab)
+        }
+        if let initialURL {
+            let address = initialURL.absoluteString
+            tab.url = address
+            let hostTitle = TabNavigationHelper.normalizedHost(for: address)
+            if !hostTitle.isEmpty {
+                tab.title = hostTitle
+            }
+        }
         session.activeTabID = tab.id
         notifyChange(for: profileID)
         return tab.webView
@@ -756,6 +841,7 @@ final class EmbeddedBrowserManager {
 
     fileprivate func closeTab(matching webView: WKWebView, profileID: UUID) {
         guard let session = sessions[profileID],
+              session.tabs.count > 1,
               let tab = session.tabs.first(where: { $0.webView === webView }) else { return }
         closeTab(tab.id, for: profileID)
     }
@@ -763,8 +849,18 @@ final class EmbeddedBrowserManager {
     fileprivate func syncFromWebView(_ webView: WKWebView, profileID: UUID) {
         guard let session = sessions[profileID],
               let tab = session.tabs.first(where: { $0.webView === webView }) else { return }
-        tab.title = webView.title ?? tab.title
-        tab.url = webView.url?.absoluteString ?? tab.url
+        if let nextURL = webView.url?.absoluteString, !nextURL.isEmpty {
+            tab.url = nextURL
+        }
+        let trimmedTitle = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedTitle.isEmpty {
+            tab.title = trimmedTitle
+        } else if tab.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let host = TabNavigationHelper.normalizedHost(for: tab.url)
+            if !host.isEmpty {
+                tab.title = host
+            }
+        }
         tab.isLoading = webView.isLoading
         tab.estimatedProgress = webView.estimatedProgress
         tab.canGoBack = webView.canGoBack
@@ -786,7 +882,13 @@ final class EmbeddedBrowserManager {
         return config
     }
 
-    private func createTabInstance(id: String = UUID().uuidString, for session: EmbeddedBrowserSession, configuration: WKWebViewConfiguration, frame: NSRect) -> EmbeddedBrowserTab {
+    private func createTabInstance(
+        id: String = UUID().uuidString,
+        for session: EmbeddedBrowserSession,
+        configuration: WKWebViewConfiguration,
+        frame: NSRect,
+        openerTabID: String? = nil
+    ) -> EmbeddedBrowserTab {
         let safeFrame = NSRect(
             x: 0,
             y: 0,
@@ -803,14 +905,14 @@ final class EmbeddedBrowserManager {
         webView.navigationDelegate = session.delegate
         webView.uiDelegate = session.delegate
 
-        let tab = EmbeddedBrowserTab(id: id, webView: webView)
+        let tab = EmbeddedBrowserTab(id: id, openerTabID: openerTabID, webView: webView)
         let sessionID = session.profileID
         tab.observations = [
             webView.observe(\.title, options: [.initial, .new]) { [weak self, weak tab] _, _ in
                 Task { @MainActor [weak self, weak tab] in
                     guard let self, let tab else { return }
-                    let nextTitle = tab.webView.title ?? ""
-                    guard nextTitle != tab.title else { return }
+                    let nextTitle = (tab.webView.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !nextTitle.isEmpty, nextTitle != tab.title else { return }
                     tab.title = nextTitle
                     self.notifyChange(for: sessionID)
                 }
@@ -818,8 +920,9 @@ final class EmbeddedBrowserManager {
             webView.observe(\.url, options: [.initial, .new]) { [weak self, weak tab] _, _ in
                 Task { @MainActor [weak self, weak tab] in
                     guard let self, let tab else { return }
-                    let nextURL = tab.webView.url?.absoluteString ?? "about:blank"
-                    guard nextURL != tab.url else { return }
+                    guard let nextURL = tab.webView.url?.absoluteString,
+                          !nextURL.isEmpty,
+                          nextURL != tab.url else { return }
                     tab.url = nextURL
                     self.notifyChange(for: sessionID)
                 }

@@ -34,6 +34,48 @@ struct HeadlessHubApp: App {
                         Task { await appDelegate.viewModel.refreshAllScreenshots() }
                     }
                 }.keyboardShortcut("r", modifiers: .command)
+                Button("新建标签页") {
+                    if let id = appDelegate.viewModel.selectedID {
+                        Task { await appDelegate.viewModel.newTarget(id) }
+                    }
+                }
+                .keyboardShortcut("t", modifiers: .command)
+                .disabled(appDelegate.viewModel.selectedID.map { appDelegate.viewModel.runtime($0).status != .running } ?? true)
+                Button("关闭当前标签页") {
+                    if let id = appDelegate.viewModel.selectedID,
+                       let target = appDelegate.viewModel.activeTarget(id) {
+                        Task { await appDelegate.viewModel.closeTarget(target, for: id) }
+                    }
+                }
+                .disabled(appDelegate.viewModel.selectedID.map {
+                    appDelegate.viewModel.runtime($0).status != .running || appDelegate.viewModel.pageTargets($0).count <= 1
+                } ?? true)
+                Button("上一个标签页") {
+                    if let id = appDelegate.viewModel.selectedID {
+                        Task { await appDelegate.viewModel.selectAdjacentTarget(id, delta: -1) }
+                    }
+                }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+                .disabled(appDelegate.viewModel.selectedID.map {
+                    appDelegate.viewModel.runtime($0).status != .running || appDelegate.viewModel.pageTargets($0).count <= 1
+                } ?? true)
+                Button("下一个标签页") {
+                    if let id = appDelegate.viewModel.selectedID {
+                        Task { await appDelegate.viewModel.selectAdjacentTarget(id, delta: 1) }
+                    }
+                }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+                .disabled(appDelegate.viewModel.selectedID.map {
+                    appDelegate.viewModel.runtime($0).status != .running || appDelegate.viewModel.pageTargets($0).count <= 1
+                } ?? true)
+                Button("回到初始页") {
+                    if let id = appDelegate.viewModel.selectedID {
+                        Task { await appDelegate.viewModel.goHome(id) }
+                    }
+                }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .disabled(appDelegate.viewModel.selectedID.map { appDelegate.viewModel.runtime($0).status != .running } ?? true)
+                Divider()
                 Button("后退上一页") {
                     if let id = appDelegate.viewModel.selectedID {
                         Task { await appDelegate.viewModel.goBack(id) }

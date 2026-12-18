@@ -105,6 +105,18 @@ struct SettingsView: View {
                     .controlSize(.small)
 
                     Toggle("显示地址栏与调试面板", isOn: $viewModel.showsInspectorPanels)
+                    Picker(
+                        "实例标签栏",
+                        selection: Binding(
+                            get: { viewModel.settings.tabBarDisplayMode },
+                            set: { viewModel.applyTabBarDisplayMode($0) }
+                        )
+                    ) {
+                        ForEach(AppTabBarDisplayMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                     Toggle(
                         "收起侧边栏为小图标栏",
                         isOn: Binding(
@@ -218,6 +230,7 @@ struct SettingsView: View {
         .onChange(of: viewModel.settings.skin) { _, newValue in draft.skin = newValue }
         .onChange(of: viewModel.settings.appearanceMode) { _, newValue in draft.appearanceMode = newValue }
         .onChange(of: viewModel.settings.customSkinHex) { _, newValue in draft.customSkinHex = newValue }
+        .onChange(of: viewModel.settings.tabBarDisplayMode) { _, newValue in draft.tabBarDisplayMode = newValue }
     }
     private func chooseDataRoot() {
         let panel = NSOpenPanel()

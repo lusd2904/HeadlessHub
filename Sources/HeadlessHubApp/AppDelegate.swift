@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let processManager: any BrowserProcessManaging
     private var statusItem: NSStatusItem?
     var openMainWindowAction: (() -> Void)?
+    private var keyDownMonitor: Any?
 
     private var isPerformingTermination = false
     private var allowImmediateTerminate = false
@@ -24,9 +25,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         setupMenuBarItem()
+        installKeyDownMonitor()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -42,11 +45,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        removeKeyDownMonitor()
         guard !terminationCompleted else { return }
         viewModel.embeddedBrowserManager.stopAll()
         if !viewModel.settings.keepChromiumRunningOnQuit {
             processManager.terminateAllSynchronously()
         }
+    }
+
+    private func installKeyDownMonitor() {
+        guard keyDownMonitor == nil else { return }
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            guard flags == .command, key == "w" else {
+                return event
+            }
+            let handled = MainActor.assumeIsolated {
+                self?.handleCommandW() ?? false
+            }
+            return handled ? nil : event
+        }
+    }
+
+    private func removeKeyDownMonitor() {
+        if let keyDownMonitor {
+            NSEvent.removeMonitor(keyDownMonitor)
+            self.keyDownMonitor = nil
+        }
+    }
+
+    private func handleCommandW() -> Bool {
+        guard !viewModel.showsSettingsPopover,
+              !viewModel.showsDownloadsPopover,
+              let keyWindow = NSApp.keyWindow,
+              keyWindow.canBecomeMain,
+              !(keyWindow is NSPanel),
+              keyWindow.identifier?.rawValue != "com_apple_SwiftUI_Settings_window",
+              keyWindow.attachedSheet == nil,
+              viewModel.selection != .docker,
+              let selectedID = viewModel.selectedID,
+              viewModel.runtime(selectedID).status == .running else {
+            return false
+        }
+        let targets = viewModel.pageTargets(selectedID)
+        guard targets.count > 1,
+              let active = viewModel.activeTarget(selectedID) else {
+            return false
+        }
+        Task { @MainActor [weak self] in
+            await self?.viewModel.closeTarget(active, for: selectedID)
+        }
+        return true
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

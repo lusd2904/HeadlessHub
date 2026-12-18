@@ -19,6 +19,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var skin: AppSkin
     public var appearanceMode: AppAppearanceMode
     public var customSkinHex: String
+    public var tabBarDisplayMode: AppTabBarDisplayMode
 
     enum CodingKeys: String, CodingKey {
         case defaultEnginePath
@@ -39,6 +40,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case skin
         case appearanceMode
         case customSkinHex
+        case tabBarDisplayMode
     }
 
     public init(
@@ -59,7 +61,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         organizeDownloadsByInstance: Bool = false,
         skin: AppSkin = .system,
         appearanceMode: AppAppearanceMode = .system,
-        customSkinHex: String = SkinHexColor.defaultCustomHex
+        customSkinHex: String = SkinHexColor.defaultCustomHex,
+        tabBarDisplayMode: AppTabBarDisplayMode = .autoWhenMultiple
     ) {
         self.defaultEnginePath = defaultEnginePath
         self.portRangeStart = portRangeStart
@@ -79,6 +82,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.skin = skin
         self.appearanceMode = appearanceMode
         self.customSkinHex = SkinHexColor.normalizedHex(customSkinHex) ?? SkinHexColor.defaultCustomHex
+        self.tabBarDisplayMode = tabBarDisplayMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -101,6 +105,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.skin = (try? container.decodeIfPresent(AppSkin.self, forKey: .skin)) ?? .system
         self.appearanceMode = (try? container.decodeIfPresent(AppAppearanceMode.self, forKey: .appearanceMode)) ?? .system
         self.customSkinHex = SkinHexColor.normalizedHex(try? container.decodeIfPresent(String.self, forKey: .customSkinHex)) ?? SkinHexColor.defaultCustomHex
+        self.tabBarDisplayMode = (try? container.decodeIfPresent(AppTabBarDisplayMode.self, forKey: .tabBarDisplayMode)) ?? .autoWhenMultiple
     }
 
     public static func defaultDataRootDirectory() -> String {

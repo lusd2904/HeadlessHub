@@ -60,29 +60,61 @@ struct QuickSettingsPopoverView: View {
                         columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3),
                         spacing: 8
                     ) {
-                        QuickActionTileButton(
-                            title: "刷新网页",
-                            subtitle: "⌘R",
-                            systemImage: "arrow.clockwise",
-                            accentColor: theme.accentColor,
-                            isDisabled: status != .running
-                        ) {
-                            viewModel.showsSettingsPopover = false
-                            Task { await viewModel.reload(selectedID) }
-                        }
-
-                        QuickActionTileButton(
-                            title: viewModel.showsInspectorPanels ? "隐藏调试栏" : "地址与调试",
-                            subtitle: "⌥⌘I",
-                            systemImage: "slider.horizontal.3",
-                            accentColor: theme.accentColor,
-                            isHighlighted: viewModel.showsInspectorPanels
-                        ) {
-                            viewModel.showsInspectorPanels.toggle()
-                            viewModel.showsSettingsPopover = false
-                        }
-
                         if status == .running {
+                            QuickActionTileButton(
+                                title: "刷新网页",
+                                subtitle: "⌘R",
+                                systemImage: "arrow.clockwise",
+                                accentColor: theme.accentColor
+                            ) {
+                                viewModel.showsSettingsPopover = false
+                                Task { await viewModel.reload(selectedID) }
+                            }
+
+                            QuickActionTileButton(
+                                title: "新建标签",
+                                subtitle: "⌘T",
+                                systemImage: "plus.square.on.square",
+                                accentColor: theme.accentColor
+                            ) {
+                                viewModel.showsSettingsPopover = false
+                                Task { await viewModel.newTarget(selectedID) }
+                            }
+
+                            QuickActionTileButton(
+                                title: "回到主页",
+                                subtitle: "⇧⌘H",
+                                systemImage: "house.fill",
+                                accentColor: theme.accentColor
+                            ) {
+                                viewModel.showsSettingsPopover = false
+                                Task { await viewModel.goHome(selectedID) }
+                            }
+
+                            QuickActionTileButton(
+                                title: viewModel.showsInspectorPanels ? "隐藏调试栏" : "地址与调试",
+                                subtitle: "⌥⌘I",
+                                systemImage: "slider.horizontal.3",
+                                accentColor: theme.accentColor,
+                                isHighlighted: viewModel.showsInspectorPanels
+                            ) {
+                                viewModel.showsInspectorPanels.toggle()
+                                viewModel.showsSettingsPopover = false
+                            }
+
+                            QuickActionTileButton(
+                                title: "标签栏",
+                                subtitle: viewModel.settings.tabBarDisplayMode.shortLabel,
+                                systemImage: "rectangle.topthird.inset.filled",
+                                accentColor: theme.accentColor,
+                                isHighlighted: viewModel.settings.tabBarDisplayMode == .always
+                            ) {
+                                let nextMode: AppTabBarDisplayMode = viewModel.settings.tabBarDisplayMode == .always
+                                    ? .autoWhenMultiple
+                                    : .always
+                                viewModel.applyTabBarDisplayMode(nextMode)
+                            }
+
                             QuickActionTileButton(
                                 title: "挂起实例",
                                 subtitle: "释放内存",
@@ -94,6 +126,25 @@ struct QuickSettingsPopoverView: View {
                                 Task { await viewModel.suspend(selectedID) }
                             }
                         } else {
+                            QuickActionTileButton(
+                                title: "刷新网页",
+                                subtitle: "⌘R",
+                                systemImage: "arrow.clockwise",
+                                accentColor: theme.accentColor,
+                                isDisabled: true
+                            ) {}
+
+                            QuickActionTileButton(
+                                title: viewModel.showsInspectorPanels ? "隐藏调试栏" : "地址与调试",
+                                subtitle: "⌥⌘I",
+                                systemImage: "slider.horizontal.3",
+                                accentColor: theme.accentColor,
+                                isHighlighted: viewModel.showsInspectorPanels
+                            ) {
+                                viewModel.showsInspectorPanels.toggle()
+                                viewModel.showsSettingsPopover = false
+                            }
+
                             QuickActionTileButton(
                                 title: status == .suspended ? "唤醒实例" : "启动实例",
                                 subtitle: nil,

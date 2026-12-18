@@ -193,6 +193,10 @@ final class AppViewModel {
         _ = embeddedNavRevision
         return embeddedBrowserManager.activeTabState(for: id)
     }
+    func isEmbeddedTabLoading(_ tabID: String, for id: UUID) -> Bool {
+        _ = embeddedNavRevision
+        return embeddedBrowserManager.isTabLoading(tabID, for: id)
+    }
     func pageTargets(_ id: UUID) -> [CDPTarget] { runtime(id).targets.filter { $0.type == "page" } }
     func activeTarget(_ id: UUID) -> CDPTarget? {
         let current = runtime(id)
@@ -612,26 +616,22 @@ final class AppViewModel {
         }
     }
     func newTarget(_ id: UUID) async {
-        let defaultURL = profile(id)?.initialURL ?? "https://hark.com"
+        let defaultURL = TabNavigationHelper.normalizedHomeURL(for: profile(id)?.initialURL ?? "https://hark.com")
         if embeddedBrowserManager.hasSession(for: id) {
-            embeddedBrowserManager.navigate(id, to: defaultURL)
+            embeddedBrowserManager.createTab(for: id, url: defaultURL)
             return
         }
         await perform {
             guard let port = self.runtime(id).debugPort else { throw BrowserProcessError.missingDebugPort(id) }
-            if let existing = self.pageTargets(id).first {
-                await self.selectTarget(existing, for: id)
-                return
-            }
-            let target = try await self.cdpClient.createTarget(port: port, url: LaunchArgumentsBuilder.normalizedURLString(defaultURL) ?? "https://hark.com")
+            let target = try await self.cdpClient.createTarget(port: port, url: defaultURL)
             try await self.refreshTargets(id)
             await self.selectTarget(target, for: id)
         }
     }
     func closeTarget(_ target: CDPTarget, for id: UUID) async {
-        let defaultURL = profile(id)?.initialURL ?? "https://hark.com"
+        let defaultURL = TabNavigationHelper.normalizedHomeURL(for: profile(id)?.initialURL ?? "https://hark.com")
         if embeddedBrowserManager.hasSession(for: id) {
-            embeddedBrowserManager.navigate(id, to: defaultURL)
+            embeddedBrowserManager.closeTab(target.id, for: id, fallbackURL: defaultURL)
             return
         }
         await perform {
@@ -647,6 +647,52 @@ final class AppViewModel {
             try await self.refreshTargets(id)
             await self.capture(id)
         }
+    }
+    func closeOtherTargets(keeping target: CDPTarget, for id: UUID) async {
+        if embeddedBrowserManager.hasSession(for: id) {
+            embeddedBrowserManager.closeOtherTabs(keeping: target.id, for: id)
+            return
+        }
+        await perform {
+            let targetsToClose = self.pageTargets(id).filter { $0.id != target.id }
+            guard !targetsToClose.isEmpty else { return }
+            if self.activeStreamProfileID == id { await self.detachLiveStream() }
+            guard let port = self.runtime(id).debugPort else { throw BrowserProcessError.missingDebugPort(id) }
+            for item in targetsToClose {
+                try? await self.cdpClient.closeTarget(port: port, targetId: item.id)
+            }
+            try await self.refreshTargets(id)
+            let targetToSelect = self.pageTargets(id).first(where: { $0.id == target.id }) ?? target
+            await self.selectTarget(targetToSelect, for: id)
+        }
+    }
+    func selectAdjacentTarget(_ id: UUID, delta: Int) async {
+        let targets = pageTargets(id)
+        guard targets.count > 1 else { return }
+        let currentIndex = activeTarget(id).flatMap { active in
+            targets.firstIndex(where: { $0.id == active.id })
+        } ?? 0
+        let count = targets.count
+        let nextIndex = ((currentIndex + delta) % count + count) % count
+        await selectTarget(targets[nextIndex], for: id)
+    }
+    func goHome(_ id: UUID) async {
+        guard runtime(id).status == .running, let profile = profile(id) else { return }
+        let homeURL = TabNavigationHelper.normalizedHomeURL(for: profile.initialURL)
+        let targets = pageTargets(id)
+        let current = activeTarget(id)
+        let isCurrentAway = TabNavigationHelper.isAwayFromHome(currentURL: current?.url, initialURL: profile.initialURL)
+        if isCurrentAway,
+           targets.count > 1,
+           let existingHomeTab = targets.first(where: { candidate in
+               candidate.id != current?.id
+                   && !TabNavigationHelper.isBlankURL(candidate.url)
+                   && !TabNavigationHelper.isAwayFromHome(currentURL: candidate.url, initialURL: profile.initialURL)
+           }) {
+            await selectTarget(existingHomeTab, for: id)
+            return
+        }
+        await navigate(id, to: homeURL)
     }
     private func targetURL(_ id: UUID) async throws -> URL {
         guard runtime(id).status == .running else { throw BrowserProcessError.notRunning(id) }
@@ -1070,6 +1116,12 @@ final class AppViewModel {
         if changed {
             persistThemeOnly()
         }
+    }
+
+    func applyTabBarDisplayMode(_ mode: AppTabBarDisplayMode) {
+        guard settings.tabBarDisplayMode != mode else { return }
+        settings.tabBarDisplayMode = mode
+        try? profileStore.saveSettings(settings)
     }
 
     func applySystemAppearance(_ mode: AppAppearanceMode) {
@@ -1511,13 +1563,33 @@ final class AppViewModel {
         }
         do {
             var launchProfile = profile
-            let preferredTab = snapshot.tabs.first(where: { $0.id == snapshot.activeTabID }) ?? snapshot.tabs.first
-            if let firstURL = preferredTab?.url, !firstURL.isEmpty {
+            if let firstURL = snapshot.tabs.first?.url, !firstURL.isEmpty {
                 launchProfile.initialURL = firstURL
             }
             let result = try await processManager.startInstance(profile: launchProfile, engine: engine, settings: settings)
             runtimes[profile.id] = result
             await attachCDPDownloadMonitor(for: profile.id, runtime: result)
+            if let port = result.debugPort, snapshot.tabs.count > 1 {
+                for extraTab in snapshot.tabs.dropFirst() {
+                    if let targetURL = LaunchArgumentsBuilder.normalizedURLString(extraTab.url) {
+                        _ = try? await cdpClient.createTarget(port: port, url: targetURL)
+                    }
+                }
+                try? await refreshTargets(profile.id)
+                if let activeID = snapshot.activeTabID,
+                   let activeTab = snapshot.tabs.first(where: { $0.id == activeID }) {
+                    let pages = pageTargets(profile.id)
+                    let matched = pages.first(where: { $0.url == activeTab.url })
+                        ?? snapshot.tabs.firstIndex(where: { $0.id == activeID }).flatMap { idx in
+                            pages.indices.contains(idx) ? pages[idx] : nil
+                        }
+                    if let matched {
+                        try? await cdpClient.activateTarget(port: port, targetId: matched.id)
+                        await processManager.updateActiveTarget(profileID: profile.id, targetID: matched.id)
+                        runtimes[profile.id]?.activeTargetID = matched.id
+                    }
+                }
+            }
             await capture(profile.id, reportErrors: false)
         } catch {
             report(error)

@@ -205,6 +205,8 @@ struct ContentView: View {
             Spacer()
                 .frame(width: trafficLightInset)
 
+            titlebarNavigationControls(theme: theme)
+
             Spacer(minLength: 8)
 
             HStack(spacing: 4) {
@@ -263,6 +265,76 @@ struct ContentView: View {
             ZStack {
                 TitlebarThemedBackground(theme: theme)
                 WindowTitlebarDragArea()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func titlebarNavigationControls(theme: ResolvedAppTheme) -> some View {
+        if viewModel.selection != .docker,
+           let selectedID = viewModel.selectedID,
+           let profile = viewModel.profile(selectedID),
+           viewModel.runtime(selectedID).status == .running {
+            let isEmbedded = viewModel.isEmbedded(profile)
+            let embeddedState = viewModel.embeddedTabState(selectedID)
+            let canGoBack = isEmbedded ? embeddedState.canGoBack : true
+            let canGoForward = isEmbedded ? embeddedState.canGoForward : true
+            let activeURL = viewModel.activeTarget(selectedID)?.url
+            let isAwayFromHome = TabNavigationHelper.isAwayFromHome(
+                currentURL: activeURL,
+                initialURL: profile.initialURL
+            )
+            let homeLabel = TabNavigationHelper.homeDisplayLabel(for: profile.initialURL)
+
+            HStack(spacing: 2) {
+                TitlebarNavButton(
+                    systemImage: "chevron.left",
+                    isDisabled: !canGoBack,
+                    helpText: "后退 (⌘[)"
+                ) {
+                    Task { await viewModel.goBack(selectedID) }
+                }
+
+                TitlebarNavButton(
+                    systemImage: "chevron.right",
+                    isDisabled: !canGoForward,
+                    helpText: "前进 (⌘])"
+                ) {
+                    Task { await viewModel.goForward(selectedID) }
+                }
+
+                if isAwayFromHome {
+                    Button {
+                        Task { await viewModel.goHome(selectedID) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "house.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            if containerWidth >= 460 {
+                                Text("回到 \(homeLabel)")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(maxWidth: 136)
+                            }
+                        }
+                        .foregroundStyle(theme.accentColor)
+                        .padding(.horizontal, containerWidth >= 460 ? 8 : 6)
+                        .frame(height: 22)
+                        .background(
+                            Capsule()
+                                .fill(theme.accentColor.opacity(0.14))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(theme.accentColor.opacity(0.28), lineWidth: 1)
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("回到初始页 \(homeLabel) (⇧⌘H)")
+                    .padding(.leading, 4)
+                }
             }
         }
     }
@@ -357,5 +429,32 @@ private struct SidebarResizeDivider: View {
             }
             .zIndex(10)
             .help("左右拖动调整侧栏宽度（向左拉到底收起为图标栏，双击可切换）")
+    }
+}
+
+@MainActor
+private struct TitlebarNavButton: View {
+    let systemImage: String
+    let isDisabled: Bool
+    let helpText: String
+    let action: () -> Void
+    @ViewState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(isDisabled ? Color.secondary.opacity(0.38) : Color.primary)
+                .frame(width: 24, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(hovering && !isDisabled ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .help(helpText)
+        .onHover { hovering = $0 }
     }
 }

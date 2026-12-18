@@ -19,7 +19,8 @@ struct HeadlessHubSelfTest {
             ("无头 Chromium 本地下载直存与脱离重连验证", testChromiumDownloadAndDetachReattach),
             ("实例拖拽排序与置顶持久化", testProfileOrderingAndPersistence),
             ("侧栏伸缩布局计算与实例微缩徽章格式化", testSidebarLayoutAndProfileBadgeFormatter),
-            ("多彩皮肤色板解析与持久化兼容性", testAppThemeAndSkinPersistence)
+            ("多彩皮肤色板解析与持久化兼容性", testAppThemeAndSkinPersistence),
+            ("多标签显隐策略、主页域名识别与设置兼容", testTabNavigationAndDisplayMode)
         ]
         var passed = 0
         print("HeadlessHub 自测开始（共 \(tests.count) 组）")
@@ -661,6 +662,87 @@ struct HeadlessHubSelfTest {
         try Data(corruptJSON.utf8).write(to: root.appendingPathComponent("settings.json"), options: .atomic)
         let recovered = try store.loadSettings()
         try check(recovered.skin == .system && recovered.appearanceMode == .system && recovered.customSkinHex == SkinHexColor.defaultCustomHex, "未知皮肤配置应安全回退默认值")
+    }
+
+    private static func testTabNavigationAndDisplayMode() async throws {
+        // 1. 主页 URL 归一化、标准化 Host 与空白页判定
+        try check(TabNavigationHelper.normalizedHomeURL(for: "") == "https://hark.com", "空初始地址应回退至 https://hark.com")
+        try check(TabNavigationHelper.normalizedHomeURL(for: "hark.com") == "https://hark.com", "裸域名初始地址应补全 https://")
+        try check(TabNavigationHelper.normalizedHomeURL(for: "http://localhost:3000") == "http://localhost:3000", "localhost 应保留 http://")
+
+        try check(TabNavigationHelper.normalizedHost(for: "https://www.Hark.com/chat") == "hark.com", "normalizedHost 应小写并去掉 www.")
+        try check(TabNavigationHelper.normalizedHost(for: "hark.com") == "hark.com", "normalizedHost 应识别裸域名")
+        try check(TabNavigationHelper.normalizedHost(for: "about:blank") == "", "about:blank 不应产生 host")
+
+        try check(TabNavigationHelper.isBlankURL(""), "空字符串应判定为空白页")
+        try check(TabNavigationHelper.isBlankURL("  about:blank  "), "about:blank 应判定为空白页")
+        try check(TabNavigationHelper.isBlankURL("About:SrcDoc"), "about: 协议页应判定为空白页")
+        try check(!TabNavigationHelper.isBlankURL("https://hark.com"), "正常网址不应判定为空白页")
+
+        // 2. 离开主页判断（含子域名、同域名、易混淆后缀及瞬态空白保护）
+        try check(!TabNavigationHelper.isAwayFromHome(currentURL: nil, initialURL: "hark.com"), "nil 地址不应触发离开主页")
+        try check(!TabNavigationHelper.isAwayFromHome(currentURL: "about:blank", initialURL: "hark.com"), "about:blank 不应触发离开主页")
+        try check(!TabNavigationHelper.isAwayFromHome(currentURL: "https://hark.com/login", initialURL: "hark.com"), "同域名路径应判定在主页内")
+        try check(!TabNavigationHelper.isAwayFromHome(currentURL: "https://www.hark.com/", initialURL: "https://hark.com"), "www 前缀应判定在主页内")
+        try check(!TabNavigationHelper.isAwayFromHome(currentURL: "https://app.hark.com/workspace", initialURL: "hark.com"), "子域名 app.hark.com 应判定在主页内")
+        try check(TabNavigationHelper.isAwayFromHome(currentURL: "https://accounts.google.com/o/oauth2", initialURL: "hark.com"), "外域 OAuth 应判定已离开主页")
+        try check(TabNavigationHelper.isAwayFromHome(currentURL: "https://evil-hark.com/", initialURL: "hark.com"), "易混淆后缀域名 evil-hark.com 必须判定已离开主页")
+        try check(TabNavigationHelper.homeDisplayLabel(for: "https://www.hark.com") == "hark.com", "主页显示标签应为 hark.com")
+        try check(TabNavigationHelper.homeDisplayLabel(for: "about:blank") == "主页", "无域名初始页应回退为“主页”")
+
+        // 3. 标签栏显隐规则全组合
+        try check(!TabNavigationHelper.shouldShowTabBar(isRunning: false, tabCount: 3, displayMode: .always, showsInspectorPanels: true), "未运行时不应显示标签栏")
+        try check(!TabNavigationHelper.shouldShowTabBar(isRunning: true, tabCount: 1, displayMode: .autoWhenMultiple, showsInspectorPanels: false), "单页自动模式应隐藏标签栏")
+        try check(TabNavigationHelper.shouldShowTabBar(isRunning: true, tabCount: 2, displayMode: .autoWhenMultiple, showsInspectorPanels: false), "多页自动模式应显示标签栏")
+        try check(TabNavigationHelper.shouldShowTabBar(isRunning: true, tabCount: 1, displayMode: .always, showsInspectorPanels: false), "常显模式单页也应显示标签栏")
+        try check(TabNavigationHelper.shouldShowTabBar(isRunning: true, tabCount: 1, displayMode: .autoWhenMultiple, showsInspectorPanels: true), "打开调试栏时应显示标签栏")
+
+        // 4. 标签标题展示与占位回退
+        try check(TabNavigationHelper.tabDisplayTitle(title: "  Hark Workspace  ", url: "https://hark.com") == "Hark Workspace", "正常页面标题应保留并去首尾空格")
+        try check(TabNavigationHelper.tabDisplayTitle(title: "新标签页", url: "https://accounts.google.com/auth") == "accounts.google.com", "占位标题应回退为域名")
+        try check(TabNavigationHelper.tabDisplayTitle(title: "空白标签页", url: "about:blank") == "新标签页", "空白页无域名应回退“新标签页”")
+
+        // 5. AppSettings.tabBarDisplayMode 持久化往返与向后兼容
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("HeadlessHubTabSettingsTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProfileStore(baseDirectoryURL: root)
+
+        var settings = AppSettings()
+        try check(settings.tabBarDisplayMode == .autoWhenMultiple, "默认标签栏策略应为 .autoWhenMultiple")
+        settings.tabBarDisplayMode = .always
+        try store.saveSettings(settings)
+        let reloaded = try store.loadSettings()
+        try check(reloaded.tabBarDisplayMode == .always, "tabBarDisplayMode 持久化往返后不一致")
+
+        let legacyOrCorruptJSON = """
+        {
+          "autoRefreshIntervalSeconds": 3.0,
+          "confirmOnQuitWithRunningInstances": false,
+          "customEnginePaths": [],
+          "dataRootDirectory": "\(root.path)",
+          "portRangeEnd": 9399,
+          "portRangeStart": 9222,
+          "tabBarDisplayMode": "invalid_future_mode"
+        }
+        """
+        try Data(legacyOrCorruptJSON.utf8).write(to: root.appendingPathComponent("settings.json"), options: .atomic)
+        let recovered = try store.loadSettings()
+        try check(recovered.tabBarDisplayMode == .autoWhenMultiple, "损坏的 tabBarDisplayMode 应安全回退默认值")
+
+        let missingFieldJSON = """
+        {
+          "autoRefreshIntervalSeconds": 3.0,
+          "confirmOnQuitWithRunningInstances": false,
+          "customEnginePaths": [],
+          "dataRootDirectory": "\(root.path)",
+          "portRangeEnd": 9399,
+          "portRangeStart": 9222
+        }
+        """
+        try Data(missingFieldJSON.utf8).write(to: root.appendingPathComponent("settings.json"), options: .atomic)
+        let legacyDecoded = try store.loadSettings()
+        try check(legacyDecoded.tabBarDisplayMode == .autoWhenMultiple, "旧版 settings.json 缺少字段时应默认为 .autoWhenMultiple")
     }
 }
 

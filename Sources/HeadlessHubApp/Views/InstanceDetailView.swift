@@ -10,8 +10,16 @@ struct InstanceDetailView: View {
     @FocusState private var addressFocused: Bool
     var body: some View {
         let isEmbedded = viewModel.isEmbedded(profile)
+        let isRunning = viewModel.runtime(profile.id).status == .running
         let showsInspector = viewModel.showsInspectorPanels
         let showingLiveBrowser = !showsInspector || selectedPanel == 0
+        let tabs = viewModel.pageTargets(profile.id)
+        let shouldShowTabBar = TabNavigationHelper.shouldShowTabBar(
+            isRunning: isRunning,
+            tabCount: tabs.count,
+            displayMode: viewModel.settings.tabBarDisplayMode,
+            showsInspectorPanels: showsInspector
+        )
         return VStack(spacing: 0) {
             if showsInspector {
                 instanceHeader
@@ -32,6 +40,16 @@ struct InstanceDetailView: View {
                 Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 6)
+                Divider()
+            }
+
+            if shouldShowTabBar {
+                InstanceTabBarView(
+                    viewModel: viewModel,
+                    profile: profile,
+                    tabs: tabs,
+                    activeTabID: viewModel.activeTarget(profile.id)?.id
+                )
                 Divider()
             }
 
