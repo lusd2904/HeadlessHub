@@ -13,6 +13,7 @@ struct ContentView: View {
     @ViewState private var dividerHovered = false
     @ViewState private var containerWidth: Double = 0
     @ViewState private var hostWindow: NSWindow?
+    @ViewState private var trafficLightInset: CGFloat = 76
 
     private var theme: ResolvedAppTheme {
         ResolvedAppTheme(settings: viewModel.settings, systemColorScheme: colorScheme)
@@ -27,9 +28,14 @@ struct ContentView: View {
         )
 
         VStack(spacing: 0) {
+            slimTitlebar(displayState: currentDisplayState, theme: resolvedTheme)
+
             if resolvedTheme.isColorful {
                 resolvedTheme.accentGradient
-                    .frame(height: 2)
+                    .opacity(resolvedTheme.isDark ? 0.55 : 0.45)
+                    .frame(height: 1)
+            } else {
+                Divider()
             }
 
             GeometryReader { proxy in
@@ -114,136 +120,26 @@ struct ContentView: View {
             }
         }
         }
+        .ignoresSafeArea(.container, edges: .top)
         .background(
             WindowMinSizeConfigurator(
                 minSize: CGSize(
                     width: SidebarLayoutMetrics.minWindowWidth,
                     height: SidebarLayoutMetrics.minWindowHeight
-                )
-            ) { window in
-                if hostWindow !== window {
-                    hostWindow = window
+                ),
+                onWindowResolved: { window in
+                    if hostWindow !== window {
+                        hostWindow = window
+                    }
+                },
+                onTitlebarInsetChanged: { inset in
+                    if abs(trafficLightInset - inset) > 0.5 {
+                        trafficLightInset = inset
+                    }
                 }
-            }
+            )
         )
         .navigationTitle(navigationTitleText)
-        .navigationSubtitle(navigationSubtitleText)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button {
-                    toggleSidebar(displayState: currentDisplayState, containerWidth: containerWidth)
-                } label: {
-                    Label(
-                        currentDisplayState.isShowingRail ? "展开侧边栏" : "收起侧边栏",
-                        systemImage: "sidebar.left"
-                    )
-                }
-                .help(currentDisplayState.isShowingRail ? "展开侧边栏 (⌥⌘S)" : "收起侧边栏为图标栏 (⌥⌘S)")
-            }
-
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    viewModel.showsThemePopover.toggle()
-                } label: {
-                    Image(systemName: "paintpalette.fill")
-                        .foregroundStyle(resolvedTheme.isColorful ? resolvedTheme.accentColor : Color.primary)
-                }
-                .help("切换多彩皮肤 (⇧⌘T)")
-                .popover(isPresented: $viewModel.showsThemePopover) {
-                    ThemePickerPopoverView(viewModel: viewModel)
-                        .tint(resolvedTheme.accentColor)
-                        .preferredColorScheme(resolvedTheme.preferredColorScheme)
-                }
-            }
-
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    viewModel.showsDownloadsPopover.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: viewModel.activeDownloadCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
-                            .foregroundStyle(viewModel.activeDownloadCount > 0 ? resolvedTheme.accentColor : Color.primary)
-                        if viewModel.activeDownloadCount > 0 {
-                            Text("\(viewModel.activeDownloadCount)")
-                                .font(.caption2.monospacedDigit())
-                        }
-                    }
-                }
-                .help("查看本地下载列表 (⌥⌘L)")
-                .popover(isPresented: $viewModel.showsDownloadsPopover) {
-                    DownloadsPopoverView(viewModel: viewModel)
-                        .tint(resolvedTheme.accentColor)
-                        .preferredColorScheme(resolvedTheme.preferredColorScheme)
-                }
-            }
-
-            if viewModel.selection != .docker {
-                if let selectedID = viewModel.selectedID, viewModel.runtime(selectedID).status == .running {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button { Task { await viewModel.reload(selectedID) } } label: {
-                            Label("刷新当前网页", systemImage: "arrow.clockwise")
-                        }
-                        .help("刷新当前页面 (⌘R)")
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button { Task { await viewModel.suspend(selectedID) } } label: {
-                            Label("挂起当前实例", systemImage: "pause.circle")
-                        }
-                        .disabled(viewModel.busyIDs.contains(selectedID))
-                        .help("挂起当前实例并释放内存")
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button { viewModel.showsInspectorPanels.toggle() } label: {
-                            Label(
-                                viewModel.showsInspectorPanels ? "隐藏调试栏" : "显示调试栏",
-                                systemImage: "slider.horizontal.3"
-                            )
-                        }
-                        .help(viewModel.showsInspectorPanels ? "隐藏信息与调试栏 (⌥⌘I)" : "显示信息、地址栏与调试工具 (⌥⌘I)")
-                    }
-                }
-
-                ToolbarItem(placement: .primaryAction) {
-                    Button { Task { await viewModel.startAll() } } label: {
-                        Label("全部启动", systemImage: "play.circle")
-                    }
-                    .help("启动或唤醒全部实例")
-                    .disabled(viewModel.profiles.isEmpty)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { Task { await viewModel.suspendAll() } } label: {
-                        Label("全部挂起", systemImage: "pause.circle")
-                    }
-                    .help("保存网页状态与登录态并释放内存")
-                    .disabled(viewModel.runningCount == 0)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { Task { await viewModel.stopAll() } } label: {
-                        Label("全部停止", systemImage: "stop.circle")
-                    }
-                    .disabled(!viewModel.runtimes.values.contains { $0.status.canStop })
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { viewModel.newProfile() } label: {
-                        Label("新建实例", systemImage: "plus")
-                    }
-                    .help("新建浏览器实例 (⌘N)")
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { viewModel.showsBatchCreate = true } label: {
-                        Label("批量多开", systemImage: "square.grid.2x2")
-                    }
-                    .help("批量创建实例 (⇧⌘N)")
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { Task { await viewModel.detectEngines() } } label: {
-                        Label("刷新引擎", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    .disabled(viewModel.isDetectingEngines)
-                    .help("重新扫描本地可用浏览器引擎")
-                }
-            }
-        }
         .onChange(of: viewModel.isSidebarCollapsed) { _, collapsed in
             if !collapsed {
                 expandWindowIfNeeded(for: containerWidth)
@@ -303,16 +199,93 @@ struct ContentView: View {
         return viewModel.selectedID.flatMap { viewModel.profile($0)?.name } ?? "多开总览墙"
     }
 
-    private var navigationSubtitleText: String {
-        guard viewModel.selection != .docker,
-              let id = viewModel.selectedID,
-              let profile = viewModel.profile(id) else {
-            return ""
+    @ViewBuilder
+    private func slimTitlebar(displayState: SidebarLayoutMetrics.DisplayState, theme: ResolvedAppTheme) -> some View {
+        HStack(spacing: 8) {
+            Spacer()
+                .frame(width: trafficLightInset)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 4) {
+                titlebarIconButton(
+                    isActive: viewModel.showsDownloadsPopover || viewModel.activeDownloadCount > 0,
+                    accentColor: theme.accentColor,
+                    helpText: "本地下载列表 (⌥⌘L)"
+                ) {
+                    viewModel.showsDownloadsPopover.toggle()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: viewModel.activeDownloadCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(viewModel.activeDownloadCount > 0 ? theme.accentColor : Color.primary)
+                        if viewModel.activeDownloadCount > 0 {
+                            Text("\(viewModel.activeDownloadCount)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(theme.accentColor)
+                        }
+                    }
+                }
+                .popover(isPresented: $viewModel.showsDownloadsPopover, arrowEdge: .bottom) {
+                    DownloadsPopoverView(viewModel: viewModel)
+                        .tint(theme.accentColor)
+                        .preferredColorScheme(theme.preferredColorScheme)
+                }
+
+                titlebarIconButton(
+                    isActive: viewModel.showsSettingsPopover,
+                    accentColor: theme.accentColor,
+                    helpText: "设置、快捷操作与多彩皮肤 (⌘,)"
+                ) {
+                    viewModel.toggleSettingsPopover()
+                } label: {
+                    Image(systemName: viewModel.showsSettingsPopover ? "gearshape.fill" : "gearshape")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(viewModel.showsSettingsPopover ? theme.accentColor : Color.primary)
+                }
+                .popover(isPresented: $viewModel.showsSettingsPopover, arrowEdge: .bottom) {
+                    QuickSettingsPopoverView(
+                        viewModel: viewModel,
+                        isShowingRail: displayState.isShowingRail,
+                        onToggleSidebar: {
+                            toggleSidebar(displayState: displayState, containerWidth: containerWidth)
+                        }
+                    )
+                    .tint(theme.accentColor)
+                    .preferredColorScheme(theme.preferredColorScheme)
+                }
+            }
+            .padding(.trailing, 10)
         }
-        let statusText = viewModel.runtime(id).status.displayName
-        let urlString = viewModel.activeTarget(id)?.url ?? profile.initialURL
-        let host = ProfileBadgeFormatter.hostLabel(for: urlString)
-        return host.isEmpty ? statusText : "\(statusText) · \(host)"
+        .frame(height: CGFloat(SidebarLayoutMetrics.titlebarHeight))
+        .frame(maxWidth: .infinity)
+        .background {
+            ZStack {
+                TitlebarThemedBackground(theme: theme)
+                WindowTitlebarDragArea()
+            }
+        }
+    }
+
+    private func titlebarIconButton<Label: View>(
+        isActive: Bool,
+        accentColor: Color,
+        helpText: String,
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button(action: action) {
+            label()
+                .frame(minWidth: 26, minHeight: 24)
+                .padding(.horizontal, isActive ? 4 : 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isActive ? accentColor.opacity(0.14) : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
     }
 
     private func toggleSidebar(displayState: SidebarLayoutMetrics.DisplayState, containerWidth: Double) {

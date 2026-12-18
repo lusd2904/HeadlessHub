@@ -6,32 +6,63 @@ import WebKit
 @MainActor
 struct EmbeddedWebViewContainer: NSViewRepresentable {
     let webView: WKWebView
+    var isHostHidden: Bool = false
 
     func makeNSView(context: Context) -> HostView {
         let host = HostView()
+        host.isHidden = isHostHidden
         host.attach(webView)
         return host
     }
 
     func updateNSView(_ nsView: HostView, context: Context) {
+        let wasHidden = nsView.isHidden
+        if nsView.isHidden != isHostHidden {
+            nsView.isHidden = isHostHidden
+        }
         nsView.attach(webView)
+        if wasHidden && !isHostHidden {
+            nsView.needsLayout = true
+            webView.needsDisplay = true
+        }
     }
 
     static func dismantleNSView(_ nsView: HostView, coordinator: ()) {
-        for subview in nsView.subviews {
+        nsView.isDismantled = true
+        nsView.expectedWebView = nil
+        for subview in nsView.subviews where subview.superview === nsView {
             subview.removeFromSuperview()
         }
     }
 
     @MainActor
     final class HostView: NSView {
+        fileprivate weak var expectedWebView: WKWebView?
+        fileprivate var isDismantled = false
+
         func attach(_ target: WKWebView) {
+            guard !isDismantled else { return }
+            expectedWebView = target
+
+            if self.window == nil,
+               let currentSuperview = target.superview,
+               currentSuperview !== self,
+               currentSuperview.window != nil {
+                return
+            }
+
             if target.superview === self {
                 if target.frame != bounds {
                     target.frame = bounds
+                    target.needsLayout = true
+                }
+                if target.isHidden {
+                    target.isHidden = false
+                    target.needsDisplay = true
                 }
                 return
             }
+
             for subview in subviews where subview !== target {
                 subview.removeFromSuperview()
             }
@@ -40,7 +71,34 @@ struct EmbeddedWebViewContainer: NSViewRepresentable {
             }
             target.frame = bounds
             target.autoresizingMask = [.width, .height]
+            target.isHidden = false
             addSubview(target)
+            needsLayout = true
+            target.needsLayout = true
+            target.needsDisplay = true
+        }
+
+        private func ensureAttachedIfInWindow() {
+            guard !isDismantled, window != nil, let target = expectedWebView else { return }
+            if target.superview !== self || target.frame != bounds || target.isHidden {
+                attach(target)
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, !isDismantled else { return }
+            ensureAttachedIfInWindow()
+            Task { @MainActor [weak self] in
+                self?.ensureAttachedIfInWindow()
+            }
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            for subview in subviews where subview.frame != bounds {
+                subview.frame = bounds
+            }
         }
 
         override func layout() {
@@ -56,6 +114,7 @@ struct EmbeddedWebViewContainer: NSViewRepresentable {
 struct EmbeddedBrowserView: View {
     let viewModel: AppViewModel
     let profile: BrowserProfile
+    var isHostHidden: Bool = false
 
     var body: some View {
         let runtime = viewModel.runtime(profile.id)
@@ -63,7 +122,7 @@ struct EmbeddedBrowserView: View {
         let isSuspended = runtime.status == .suspended
         let _ = viewModel.embeddedNavRevision
         if isRunning, let webView = viewModel.embeddedBrowserManager.activeWebView(for: profile.id) {
-            EmbeddedWebViewContainer(webView: webView)
+            EmbeddedWebViewContainer(webView: webView, isHostHidden: isHostHidden)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if isSuspended {
             ZStack {

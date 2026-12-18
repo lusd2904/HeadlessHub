@@ -29,6 +29,7 @@ struct ResolvedAppTheme {
     let secondaryColor: Color
     let accentGradient: LinearGradient
     let sidebarGradient: LinearGradient
+    let titlebarGradient: LinearGradient
     let sidebarSelectionFill: Color
     let sidebarSelectionBorder: Color
     let sidebarHoverFill: Color
@@ -78,6 +79,14 @@ struct ResolvedAppTheme {
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
+        self.titlebarGradient = LinearGradient(
+            colors: [
+                primary.opacity(sidebarOpacity),
+                secondary.opacity(sidebarOpacity * 0.85)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
 
         self.sidebarSelectionFill = primary.opacity(isColorful ? (resolvedDark ? 0.28 : 0.17) : (resolvedDark ? 0.26 : 0.16))
         self.sidebarSelectionBorder = primary.opacity(isColorful ? (resolvedDark ? 0.55 : 0.38) : (resolvedDark ? 0.42 : 0.28))
@@ -106,6 +115,21 @@ struct SidebarThemedBackground: View {
             SidebarVisualEffectBackground()
             if theme.isColorful {
                 theme.sidebarGradient
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+@MainActor
+struct TitlebarThemedBackground: View {
+    let theme: ResolvedAppTheme
+
+    var body: some View {
+        ZStack {
+            SidebarVisualEffectBackground()
+            if theme.isColorful {
+                theme.titlebarGradient
                     .allowsHitTesting(false)
             }
         }
@@ -148,6 +172,17 @@ struct ThemedWorkspaceBackground: View {
 
 @MainActor
 struct ThemePickerPopoverView: View {
+    @Bindable var viewModel: AppViewModel
+
+    var body: some View {
+        ThemePickerContentView(viewModel: viewModel)
+            .padding(16)
+            .frame(width: 348)
+    }
+}
+
+@MainActor
+struct ThemePickerContentView: View {
     @Bindable var viewModel: AppViewModel
     @Environment(\.colorScheme) private var colorScheme
 
@@ -263,8 +298,6 @@ struct ThemePickerPopoverView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
-        .padding(16)
-        .frame(width: 348)
     }
 }
 

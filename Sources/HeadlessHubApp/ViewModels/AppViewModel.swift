@@ -59,7 +59,8 @@ final class AppViewModel {
     var embeddedNavRevision = 0
     var downloads: [DownloadItem] = []
     var showsDownloadsPopover = false
-    var showsThemePopover = false
+    var showsSettingsPopover = false
+    var settingsPopoverTab: Int = 0
     var suspendedSnapshots: [UUID: SuspendedInstanceSnapshot] = [:]
     var isSidebarCollapsed = false
     var sidebarWidth = SidebarLayoutMetrics.defaultExpandedWidth
@@ -377,6 +378,18 @@ final class AppViewModel {
     }
     func toggleSidebarCollapsed() {
         setSidebarCollapsed(!isSidebarCollapsed)
+    }
+    func openThemeSettingsPopover() {
+        settingsPopoverTab = 1
+        showsSettingsPopover = true
+    }
+    func toggleSettingsPopover() {
+        if showsSettingsPopover {
+            showsSettingsPopover = false
+        } else {
+            settingsPopoverTab = 0
+            showsSettingsPopover = true
+        }
     }
     func requestSearchFocus() {
         if isSidebarCollapsed {

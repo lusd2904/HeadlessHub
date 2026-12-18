@@ -9,6 +9,7 @@ public enum SidebarLayoutMetrics: Sendable {
     public static let minDetailWidth: Double = 220
     public static let minWindowWidth: Double = 340
     public static let minWindowHeight: Double = 360
+    public static let titlebarHeight: Double = 34
 
     public struct DisplayState: Equatable, Sendable {
         public let isShowingRail: Bool

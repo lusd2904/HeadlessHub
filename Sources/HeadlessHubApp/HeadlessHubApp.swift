@@ -11,6 +11,7 @@ struct HeadlessHubApp: App {
             ContentView(viewModel: appDelegate.viewModel, appDelegate: appDelegate)
                 .frame(minWidth: SidebarLayoutMetrics.minWindowWidth, minHeight: SidebarLayoutMetrics.minWindowHeight)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -74,7 +75,7 @@ struct HeadlessHubApp: App {
             }
             CommandMenu("皮肤") {
                 Button("打开多彩皮肤面板…") {
-                    appDelegate.viewModel.showsThemePopover.toggle()
+                    appDelegate.viewModel.openThemeSettingsPopover()
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 Divider()

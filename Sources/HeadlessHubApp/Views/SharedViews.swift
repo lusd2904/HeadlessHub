@@ -272,31 +272,96 @@ struct ResizeCursorOverlay: NSViewRepresentable {
 }
 
 @MainActor
+struct WindowTitlebarDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragAreaNSView {
+        DragAreaNSView()
+    }
+
+    func updateNSView(_ nsView: DragAreaNSView, context: Context) {}
+
+    @MainActor
+    final class DragAreaNSView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                window?.performZoom(nil)
+            } else {
+                window?.performDrag(with: event)
+            }
+        }
+    }
+}
+
+@MainActor
 struct WindowMinSizeConfigurator: NSViewRepresentable {
     let minSize: CGSize
     let onWindowResolved: @MainActor (NSWindow) -> Void
+    var onTitlebarInsetChanged: (@MainActor (CGFloat) -> Void)? = nil
 
     func makeNSView(context: Context) -> WindowObserverNSView {
         let view = WindowObserverNSView()
         view.minSize = minSize
         view.onWindowResolved = onWindowResolved
+        view.onTitlebarInsetChanged = onTitlebarInsetChanged
         return view
     }
 
     func updateNSView(_ nsView: WindowObserverNSView, context: Context) {
         nsView.minSize = minSize
         nsView.onWindowResolved = onWindowResolved
+        nsView.onTitlebarInsetChanged = onTitlebarInsetChanged
         nsView.applyIfReady()
+    }
+
+    static func dismantleNSView(_ nsView: WindowObserverNSView, coordinator: ()) {
+        nsView.removeFullScreenObservers()
     }
 
     @MainActor
     final class WindowObserverNSView: NSView {
         var minSize: CGSize = .zero
         var onWindowResolved: (@MainActor (NSWindow) -> Void)?
+        var onTitlebarInsetChanged: (@MainActor (CGFloat) -> Void)?
+        private var fullScreenObservers: [NSObjectProtocol] = []
+        private weak var observedWindow: NSWindow?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            installFullScreenObserversIfNeeded()
             applyIfReady()
+            Task { @MainActor [weak self] in
+                self?.reportTitlebarInset()
+            }
+        }
+
+        func removeFullScreenObservers() {
+            let center = NotificationCenter.default
+            for token in fullScreenObservers {
+                center.removeObserver(token)
+            }
+            fullScreenObservers.removeAll()
+            observedWindow = nil
+        }
+
+        private func installFullScreenObserversIfNeeded() {
+            guard observedWindow !== window else { return }
+            removeFullScreenObservers()
+            guard let window else { return }
+            observedWindow = window
+            let center = NotificationCenter.default
+            let names: [Notification.Name] = [
+                NSWindow.didEnterFullScreenNotification,
+                NSWindow.didExitFullScreenNotification
+            ]
+            for name in names {
+                let token = center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.reportTitlebarInset()
+                    }
+                }
+                fullScreenObservers.append(token)
+            }
         }
 
         func applyIfReady() {
@@ -307,7 +372,30 @@ struct WindowMinSizeConfigurator: NSViewRepresentable {
             if window.minSize != minSize {
                 window.minSize = minSize
             }
+            if window.toolbar != nil {
+                window.toolbar = nil
+            }
+            if !window.titlebarAppearsTransparent {
+                window.titlebarAppearsTransparent = true
+            }
+            if window.titleVisibility != .hidden {
+                window.titleVisibility = .hidden
+            }
             onWindowResolved?(window)
+            reportTitlebarInset()
+        }
+
+        private func reportTitlebarInset() {
+            guard let window else { return }
+            let inset: CGFloat
+            if window.styleMask.contains(.fullScreen) {
+                inset = 12
+            } else if let zoomFrame = window.standardWindowButton(.zoomButton)?.frame, zoomFrame.maxX > 0 {
+                inset = max(72, zoomFrame.maxX + 12)
+            } else {
+                inset = 76
+            }
+            onTitlebarInsetChanged?(inset)
         }
     }
 }

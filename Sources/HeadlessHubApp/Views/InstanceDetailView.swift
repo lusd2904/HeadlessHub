@@ -10,53 +10,72 @@ struct InstanceDetailView: View {
     @FocusState private var addressFocused: Bool
     var body: some View {
         let isEmbedded = viewModel.isEmbedded(profile)
+        let showsInspector = viewModel.showsInspectorPanels
+        let showingLiveBrowser = !showsInspector || selectedPanel == 0
         return VStack(spacing: 0) {
-            if viewModel.showsInspectorPanels {
+            if showsInspector {
                 instanceHeader
                 Divider()
                 addressBar
-                if isEmbedded {
-                    let state = viewModel.embeddedTabState(profile.id)
-                    if state.isLoading {
-                        ProgressView(value: min(1.0, max(0.05, state.progress)))
-                            .progressViewStyle(.linear)
-                            .frame(height: 2)
-                    }
+                Divider()
+                Picker("面板", selection: $selectedPanel) {
+                    Label("实时画面", systemImage: "display").tag(0)
+                    Label("JS 控制台", systemImage: "terminal").tag(1)
+                    Label("日志与调试信息", systemImage: "doc.text.magnifyingglass").tag(2)
                 }
-                TabView(selection: $selectedPanel) {
-                    Group {
-                        if isEmbedded {
-                            EmbeddedBrowserView(viewModel: viewModel, profile: profile)
-                        } else {
-                            PreviewCanvasView(viewModel: viewModel, profile: profile, showsControls: true)
-                        }
-                    }
-                    .tabItem { Label("实时画面", systemImage: "display") }.tag(0)
-                    ConsolePanelView(viewModel: viewModel, profileID: profile.id)
-                        .tabItem { Label("JS 控制台", systemImage: "terminal") }.tag(1)
-                    LogsInfoPanelView(viewModel: viewModel, profile: profile)
-                        .tabItem { Label("日志与调试信息", systemImage: "doc.text.magnifyingglass") }.tag(2)
-                }.padding(12)
-            } else {
-                if let error = viewModel.runtime(profile.id).lastError {
-                    Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.vertical, 6)
-                    Divider()
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                Divider()
+            } else if let error = viewModel.runtime(profile.id).lastError {
+                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                Divider()
+            }
+
+            if isEmbedded {
+                let state = viewModel.embeddedTabState(profile.id)
+                if state.isLoading {
+                    ProgressView(value: min(1.0, max(0.05, state.progress)))
+                        .progressViewStyle(.linear)
+                        .frame(height: 2)
                 }
+            }
+
+            ZStack {
                 if isEmbedded {
-                    let state = viewModel.embeddedTabState(profile.id)
-                    if state.isLoading {
-                        ProgressView(value: min(1.0, max(0.05, state.progress)))
-                            .progressViewStyle(.linear)
-                            .frame(height: 2)
-                    }
-                }
-                if isEmbedded {
-                    EmbeddedBrowserView(viewModel: viewModel, profile: profile)
+                    EmbeddedBrowserView(
+                        viewModel: viewModel,
+                        profile: profile,
+                        isHostHidden: !showingLiveBrowser
+                    )
                 } else {
-                    PreviewCanvasView(viewModel: viewModel, profile: profile, showsControls: false)
+                    PreviewCanvasView(
+                        viewModel: viewModel,
+                        profile: profile,
+                        showsControls: showsInspector
+                    )
+                    .opacity(showingLiveBrowser ? 1 : 0)
+                    .allowsHitTesting(showingLiveBrowser)
                 }
+
+                if showsInspector {
+                    if selectedPanel == 1 {
+                        ConsolePanelView(viewModel: viewModel, profileID: profile.id)
+                            .background(Color(nsColor: .windowBackgroundColor))
+                    } else if selectedPanel == 2 {
+                        LogsInfoPanelView(viewModel: viewModel, profile: profile)
+                            .background(Color(nsColor: .windowBackgroundColor))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onChange(of: viewModel.showsInspectorPanels) { _, showing in
+            if !showing {
+                selectedPanel = 0
             }
         }
         .onAppear { address = viewModel.activeTarget(profile.id)?.url ?? profile.initialURL }
@@ -185,7 +204,7 @@ struct InstanceDetailView: View {
             }
             Button { viewModel.showsInspectorPanels.toggle() } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .foregroundStyle(viewModel.showsInspectorPanels ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(viewModel.showsInspectorPanels ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             }.help(viewModel.showsInspectorPanels ? "隐藏实例信息与调试栏 (⌥⌘I)" : "显示实例信息、JS 控制台与画布工具条 (⌥⌘I)")
         }.padding(.horizontal, 14).padding(.vertical, 8)
     }

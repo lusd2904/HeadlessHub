@@ -91,6 +91,28 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                Section("快捷操作与实例控制") {
+                    HStack(spacing: 8) {
+                        Button { viewModel.newProfile() } label: { Label("新建实例", systemImage: "plus") }
+                        Button { viewModel.showsBatchCreate = true } label: { Label("批量多开", systemImage: "square.grid.2x2") }
+                        Button { Task { await viewModel.startAll() } } label: { Label("全部启动", systemImage: "play.circle") }
+                            .disabled(viewModel.profiles.isEmpty)
+                        Button { Task { await viewModel.suspendAll() } } label: { Label("全部挂起", systemImage: "pause.circle") }
+                            .disabled(viewModel.runningCount == 0)
+                        Button { Task { await viewModel.stopAll() } } label: { Label("全部停止", systemImage: "stop.circle") }
+                            .disabled(!viewModel.runtimes.values.contains { $0.status.canStop })
+                    }
+                    .controlSize(.small)
+
+                    Toggle("显示地址栏与调试面板", isOn: $viewModel.showsInspectorPanels)
+                    Toggle(
+                        "收起侧边栏为小图标栏",
+                        isOn: Binding(
+                            get: { viewModel.isSidebarCollapsed },
+                            set: { viewModel.setSidebarCollapsed($0) }
+                        )
+                    )
+                }
                 Section {
                     HStack {
                         Text("本机浏览器引擎").font(.headline)

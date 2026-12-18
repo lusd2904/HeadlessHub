@@ -498,6 +498,8 @@ struct HeadlessHubSelfTest {
     }
 
     private static func testSidebarLayoutAndProfileBadgeFormatter() async throws {
+        try check(SidebarLayoutMetrics.titlebarHeight == 34, "超薄标题栏高度应为 34pt")
+
         // 1. resolveDisplayState：收起态、正常夹紧与极窄自动折叠
         try check(
             SidebarLayoutMetrics.resolveDisplayState(preferredWidth: 240, isCollapsed: true, containerWidth: 1180)
