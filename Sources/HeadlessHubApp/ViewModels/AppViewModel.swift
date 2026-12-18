@@ -1528,8 +1528,6 @@ final class AppViewModel {
         guard let workspace = try? profileStore.loadWorkspaceSession() else { return }
         overviewLiveGrid = workspace.overviewLiveGrid
         switch workspace.selectedWorkspaceKind {
-        case "docker":
-            selection = .docker
         case "instance":
             if let sid = workspace.selectedProfileID, profiles.contains(where: { $0.id == sid }) {
                 selection = .instance(sid)

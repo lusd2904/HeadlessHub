@@ -9,7 +9,6 @@ struct SidebarView: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @ViewState private var overviewHovered = false
-    @ViewState private var dockerHovered = false
 
     private var isCompact: Bool { width < 205 }
 
@@ -72,35 +71,6 @@ struct SidebarView: View {
                 )
                 .onHover { overviewHovered = $0 }
                 .onTapGesture { viewModel.selection = .overview }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
-
-                HStack(spacing: 6) {
-                    Image(systemName: "shippingbox")
-                        .foregroundStyle(viewModel.selection == .docker ? resolvedTheme.accentColor : Color.secondary)
-                    Text("Docker 节点")
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Circle()
-                        .fill(viewModel.dockerIsOnline ? Color.green : Color.secondary)
-                        .frame(width: 7, height: 7)
-                    if !isCompact {
-                        Text(viewModel.dockerIsOnline ? "\(viewModel.dockerHealth?.runningCount ?? 0) 运行" : "离线")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .themedSidebarRowStyle(
-                    isSelected: viewModel.selection == .docker,
-                    isHovering: dockerHovered,
-                    theme: resolvedTheme
-                )
-                .onHover { dockerHovered = $0 }
-                .onTapGesture { viewModel.selection = .docker }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
@@ -296,18 +266,6 @@ struct SidebarIconRailView: View {
                     helpText: "多开总览墙"
                 ) {
                     viewModel.selection = .overview
-                }
-
-                railToolButton(
-                    systemImage: "shippingbox",
-                    isSelected: viewModel.selection == .docker,
-                    accentColor: resolvedTheme.accentColor,
-                    badgeColor: viewModel.dockerIsOnline ? .green : .secondary,
-                    helpText: viewModel.dockerIsOnline
-                        ? "Docker 节点（\(viewModel.dockerHealth?.runningCount ?? 0) 运行）"
-                        : "Docker 节点（离线）"
-                ) {
-                    viewModel.selection = .docker
                 }
 
                 if hasActiveFilter {
